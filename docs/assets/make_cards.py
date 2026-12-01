@@ -184,7 +184,9 @@ def build_social(base: Path, font: Path, out: Path):
     )
 
     c.stars(73)
-    c.im.save(out, optimize=True)
+    # GitHub social preview recommends 1280x640 and enforces a 1 MB upload limit.
+    out_im = c.im.resize((1280, 640), Image.Resampling.LANCZOS)
+    out_im.save(out, optimize=True, compress_level=9)
 
 
 if __name__ == "__main__":
