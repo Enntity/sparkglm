@@ -255,7 +255,8 @@ class LaunchContract(unittest.TestCase):
                  'ATLAS_GLM_DRAFT_TP_CTX', 'ATLAS_DFLASH_CTX_ASYNC_POS', 'ATLAS_GLM_STRICT_SPEC',
                  # 2026-10-17: same prompt logprobs and greedy text with each on.
                  'ATLAS_GLM_KDA_SIDE_PROJ_LT', 'ATLAS_GLM_KDA_CONV_PLANES', 'ATLAS_GLM_HC_PREFILL_FUSE2',
-                 'ATLAS_GLM_SP_GATHER_OVERLAP', 'ATLAS_GLM_VERIFY_GRAPH')
+                 'ATLAS_GLM_SP_GATHER_OVERLAP', 'ATLAS_GLM_VERIFY_GRAPH',
+                 'ATLAS_GLM_INDEX_SPLIT_BESIDE', 'ATLAS_GLM_INDEX_SPLIT_COMPACT')
         # Lossless but not bit-for-bit against the option off: the prefill queue
         # order, a verify width taken from the drafter's confidence (verify
         # numerics already depend on the width), and copy (prompt-lookup) drafts,
