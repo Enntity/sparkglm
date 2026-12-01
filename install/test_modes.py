@@ -58,13 +58,15 @@ class ServingModes(unittest.TestCase):
         self.assertEqual(env["ATLAS_GLM_DECODE_FUSE"], "1")
         self.assertNotIn("ATLAS_NO_DFLASH_DRAFTER_NVFP4", env)
 
-    def test_spark_disables_shared_split_rounding_that_failed_arithmetic(self):
+    def test_spark_enables_fp32_shared_split_while_strict_stays_unsplit(self):
         for profile in ("4x1m", "4x512k", "8x128k"):
             self.profile = json.loads((HERE / f"profiles/{profile}.json").read_text())
             _, env = self.launch("spark")
-            self.assertEqual(env.get("ATLAS_GLM_SHARED_TP_SPLIT"), "0")
+            self.assertEqual(env.get("ATLAS_GLM_SHARED_TP_SPLIT"), "1")
             self.assertEqual(env["ATLAS_GLM_FP4L_KDA_MXFP8_DECODE"], "0")
             self.assertEqual(env["ATLAS_GLM_FP4L_SHARED_FP8"], "0")
+            _, strict_env = self.launch("strict")
+            self.assertEqual(strict_env.get("ATLAS_GLM_SHARED_TP_SPLIT"), "0")
 
     def test_pair_quantized_gathers_are_spark_only(self):
         _, env = self.launch("spark")
@@ -72,11 +74,13 @@ class ServingModes(unittest.TestCase):
         _, env = self.launch("strict")
         self.assertNotIn("ATLAS_GLM_SP_QUANT_GATHER_PAIR", env)
 
-    def test_structured_output_shares_the_verify_pass_on_a_spark_pair_only(self):
+    def test_structured_output_shares_the_verify_pass_in_spark_mode(self):
         _, env = self.launch("spark")
         self.assertEqual(env["ATLAS_GLM_STRICT_OWNER_BATCH"], "1")
         _, env = self.launch("strict")
         self.assertNotIn("ATLAS_GLM_STRICT_OWNER_BATCH", env)
+        _, flags = serve.serving_mode({"SPARKGLM_MODE": "spark"}, self.profile, 4)
+        self.assertEqual(flags["ATLAS_GLM_STRICT_OWNER_BATCH"], "1")
 
     def test_streams_verify_their_own_widths_on_a_spark_pair_only(self):
         _, env = self.launch("spark")
@@ -84,14 +88,13 @@ class ServingModes(unittest.TestCase):
         _, env = self.launch("strict")
         self.assertNotIn("ATLAS_GLM_PAIR_LIVE_WIDTHS", env)
 
-    def test_prompts_prefill_in_arrival_order_on_a_spark_pair_only(self):
+    def test_prompts_prefill_in_arrival_order_in_spark_mode(self):
         _, env = self.launch("spark")
         self.assertEqual(env["ATLAS_PREFILL_QUEUE_FIRST_CHUNK"], "1")
         _, env = self.launch("strict")
         self.assertNotIn("ATLAS_PREFILL_QUEUE_FIRST_CHUNK", env)
-        # Measured on the pair only; four Sparks get no switch.
         _, flags = serve.serving_mode({"SPARKGLM_MODE": "spark"}, self.profile, 4)
-        self.assertNotIn("ATLAS_PREFILL_QUEUE_FIRST_CHUNK", flags)
+        self.assertEqual(flags["ATLAS_PREFILL_QUEUE_FIRST_CHUNK"], "1")
         self.assertEqual(flags["ATLAS_GLM_SERVING_MODE"], "spark")
 
     def test_prefill_yield_is_off_unless_the_profile_sets_it(self):
@@ -192,15 +195,15 @@ class ServingModes(unittest.TestCase):
             self.profile = json.loads((HERE / f"profiles/{profile}.json").read_text())
             _, env = self.launch("strict")
             self.assertNotIn("ATLAS_KV_MAX_BLOCKS", env)
-            self.assertNotIn("ATLAS_LARGE_ENCODE_CONCURRENCY", env)
-            self.assertNotIn("ATLAS_TOKENIZER_IDS_ONLY", env)
+            self.assertEqual(env.get("ATLAS_LARGE_ENCODE_CONCURRENCY"), "2")
+            self.assertEqual(env.get("ATLAS_TOKENIZER_IDS_ONLY"), "1")
         self.profile = json.loads((HERE / "profiles/4x1m.json").read_text())
         self.env["SPARKGLM_STRICT_MTP"] = "0"
         for mode in ("strict", "spark"):
             _, env = self.launch(mode)
             self.assertNotIn("ATLAS_KV_MAX_BLOCKS", env)
-            self.assertNotIn("ATLAS_LARGE_ENCODE_CONCURRENCY", env)
-            self.assertNotIn("ATLAS_TOKENIZER_IDS_ONLY", env)
+            self.assertEqual(env.get("ATLAS_LARGE_ENCODE_CONCURRENCY"), "2")
+            self.assertEqual(env.get("ATLAS_TOKENIZER_IDS_ONLY"), "1")
 
     def test_native_mtp_rejects_capacity_above_four(self):
         self.env["SPARKGLM_STRICT_MTP"] = "1"

@@ -39,6 +39,8 @@ class ToolGuardContract(unittest.TestCase):
         self.assertIn('--tool-guard-allow-host=api.example.org', args)
         self.assertIn('--tool-guard-deny-host=blocked.example.org', args)
         self.assertIn('--tool-guard-max-bytes=65536', args)
+        stream_args, _ = serve.launch(dict(self.env, SPARKGLM_TOOL_GUARD='stream'), load_profile('4x512k'))
+        self.assertIn('--tool-guard=stream', stream_args)
 
     def test_invalid_settings_fail(self):
         for key, value in [('SPARKGLM_TOOL_GUARD', 'typo'), ('SPARKGLM_TOOL_GUARD_MAX_BYTES', '0'),

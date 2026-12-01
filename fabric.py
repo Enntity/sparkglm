@@ -6,16 +6,23 @@ import re
 import sys
 
 NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]*\Z')
+SLOT = re.compile(r'[0-9A-Fa-f]{2}:[0-9A-Fa-f]{2}\.[0-9A-Fa-f]\Z')
 
 
 def inventory(text):
     ports = []
     for line in text.splitlines():
-        hca, interface, cidr = line.split()
+        fields = line.split()
+        if len(fields) not in (3, 4):
+            raise ValueError('invalid fabric inventory entry')
+        hca, interface, cidr = fields[:3]
+        slot = fields[3] if len(fields) == 4 else None
         if not NAME.fullmatch(hca) or not NAME.fullmatch(interface):
             raise ValueError('invalid device name in fabric inventory')
+        if slot is not None and not SLOT.fullmatch(slot):
+            raise ValueError('invalid PCI slot in fabric inventory')
         address = ipaddress.IPv4Interface(cidr)
-        item = (hca, interface, address)
+        item = (hca, interface, address, slot)
         if item not in ports:
             ports.append(item)
     return ports
@@ -50,12 +57,29 @@ def resolve(left, right, lhca='', rhca='', liface='', riface='', leader_address=
         if not lp:
             raise ValueError('LEADER_ADDRESS is not on the selected leader fabric interface')
     pairs = [(a, b) for a in lp for b in rp if same_link(a, b)]
-    if len(pairs) != 1:
+    # A single ConnectX-7 cable on GB10 exposes two PCIe-domain RDMA devices
+    # sharing one PCI bus:dev.fn slot (e.g. rocep1s0f0 + roceP2p1s0f0). When
+    # auto-discovering with no explicit rail list and every matching pair shares
+    # the exact same single physical cable slot on both Sparks (with distinct
+    # RDMA devices per rail), pair all rails on that cable in subnet order.
+    if (len(pairs) > 1 and not ln and not rn and not liface and not riface
+            and not leader_address
+            and all(a[3] is not None and b[3] is not None for a, b in pairs)
+            and len({a[3] for a, _ in pairs}) == 1
+            and len({b[3] for _, b in pairs}) == 1
+            and len({a[0] for a, _ in pairs}) == len(pairs)
+            and len({b[0] for _, b in pairs}) == len(pairs)):
+        ordered = sorted(pairs, key=lambda pair: pair[0][2].network)
+        a, b = ordered[0]
+        ln = [x[0] for x, _ in ordered]
+        rn = [y[0] for _, y in ordered]
+    elif len(pairs) != 1:
         reason = 'no matching' if not pairs else 'ambiguous'
         raise ValueError(f'{reason} fabric discovery ({len(pairs)} candidate pairs); set '
                          'LEADER_FABRIC_HCA/INTERFACE and WORKER_FABRIC_HCA/INTERFACE')
-    a, b = pairs[0]
-    ln, rn = ln or [a[0]], rn or [b[0]]
+    else:
+        a, b = pairs[0]
+        ln, rn = ln or [a[0]], rn or [b[0]]
     if len(ln) != len(rn):
         raise ValueError('leader and worker must specify the same number of ordered RDMA rails')
     # Every extra rail needs one unique addressed match to the selected peer.

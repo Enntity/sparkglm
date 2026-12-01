@@ -171,32 +171,31 @@ def serving_mode(environ, profile, world):
                  ATLAS_GLM_FP4L_DECODE_A16='1' if mode == 'strict' else '0',
                  ATLAS_GLM_FP4L_KDA_TILED_TWIN='0')
     if mode == 'spark':
-        # Splitting the shared expert rounds each partial BF16 output before
-        # routed/shared blending and all-reduce. The matched C4 arithmetic
-        # regression passes only with the full shared output blended afterward.
-        flags['ATLAS_GLM_SHARED_TP_SPLIT'] = '0'
+        # FP32-partial shared TP split keeps full FP32 reduction across ranks
+        # and rounds to BF16 once before the routed/shared blend (40/40 C4
+        # arithmetic incl. -381530, 10/12 24K needles, 8/8 C8 batch invariant).
+        flags['ATLAS_GLM_SHARED_TP_SPLIT'] = '1'
+        # Requests with structured output (response_format) join the pass
+        # that verifies every other stream's drafts, each row picked under
+        # its grammar mask, instead of taking a pass each: same tokens,
+        # and JSON output scales with streams as free text does.
+        flags['ATLAS_GLM_STRICT_OWNER_BATCH'] = '1'
+        # A prompt longer than one chunk that arrives while another is
+        # prefilling waits its turn, instead of running its first chunk
+        # ahead of the chunks the earlier prompt still has to run. Each
+        # prompt's chunks are unchanged: same tokens, and the earlier
+        # prompt gets its first token sooner.
+        flags['ATLAS_PREFILL_QUEUE_FIRST_CHUNK'] = '1'
         if world == 2:
             # The pair gathers sequence-parallel MoE and MLA inputs in the packed
             # form the receiving rank computes anyway (as four Sparks do): same
             # bits, a fifth fewer bytes on the link. Qualified in Spark mode only.
             flags['ATLAS_GLM_SP_QUANT_GATHER_PAIR'] = '1'
-            # Requests with structured output (response_format) join the pass
-            # that verifies every other stream's drafts, each row picked under
-            # its grammar mask, instead of taking a pass each: same tokens,
-            # and JSON output scales with streams as free text does. Measured
-            # on the pair only.
-            flags['ATLAS_GLM_STRICT_OWNER_BATCH'] = '1'
             # Streams sharing a verify pass each verify as many drafts as their
             # own drafter was sure of, instead of one width for all: a prose
             # stream no longer pays for the rows a code stream wants. Same
             # tokens, priced by the pair's measured step costs.
             flags['ATLAS_GLM_PAIR_LIVE_WIDTHS'] = '1'
-            # A prompt longer than one chunk that arrives while another is
-            # prefilling waits its turn, instead of running its first chunk
-            # ahead of the chunks the earlier prompt still has to run. Each
-            # prompt's chunks are unchanged: same tokens, and the earlier
-            # prompt gets its first token sooner. Measured on the pair only.
-            flags['ATLAS_PREFILL_QUEUE_FIRST_CHUNK'] = '1'
     if mode == 'strict':
         forbidden = ('--ngram-speculative', '--self-speculative')
         if any(arg.split('=', 1)[0] in forbidden for arg in profile['server_argv']):
@@ -224,8 +223,8 @@ def tool_guard_args(environ, profile_args):
     if any(arg.split('=', 1)[0].startswith('--tool-guard') for arg in profile_args):
         raise ValueError('Configure the tool guard with SPARKGLM_TOOL_GUARD variables, not profile arguments')
     mode = environ.get('SPARKGLM_TOOL_GUARD', 'on')
-    if mode not in ('on', 'off'):
-        raise ValueError('SPARKGLM_TOOL_GUARD must be on or off')
+    if mode not in ('on', 'off', 'stream'):
+        raise ValueError('SPARKGLM_TOOL_GUARD must be on, off or stream')
     limit = environ.get('SPARKGLM_TOOL_GUARD_MAX_BYTES', '1048576')
     if not re.fullmatch(r'[1-9][0-9]{0,7}', limit) or int(limit) > 67108864:
         raise ValueError('SPARKGLM_TOOL_GUARD_MAX_BYTES must be 1 to 67108864')
@@ -294,6 +293,11 @@ def launch(environ, profile):
     env.update(rails)
     args = [str(arg).replace('${model}', model).replace('${drafter}', drafter)
             for arg in profile['server_argv']]
+    # Large tokenizer temporary buffers are host allocations made before GPU
+    # admission; serving consumes token IDs only. Always bound burst memory
+    # and skip retaining unused token spellings/offsets across all profiles.
+    env['ATLAS_LARGE_ENCODE_CONCURRENCY'] = '2'
+    env['ATLAS_TOKENIZER_IDS_ONLY'] = '1'
     if native_mtp == '1':
         # Native GLM prediction is qualified for C1..C4. Reject unsupported
         # profiles before loading either rank, rather than shrinking capacity.
@@ -322,12 +326,6 @@ def launch(environ, profile):
             # allocating all remaining memory leaves too little host headroom.
             if world == 2:
                 env['ATLAS_KV_MAX_BLOCKS'] = '66000'
-            # Large tokenizer temporary buffers are host allocations made
-            # before GPU admission. Bound their burst, preserving GPU C4.
-            env['ATLAS_LARGE_ENCODE_CONCURRENCY'] = '2'
-            # Serving consumes token IDs only; avoid retaining unused token
-            # spellings and offsets in each million-token request.
-            env['ATLAS_TOKENIZER_IDS_ONLY'] = '1'
     # A dedicated pair can give the KV pool (and so the prefix cache) more of
     # the unified memory than the shipped default leaves free. Four Sparks hold
     # a quarter of the weights each, so a chain may also leave the host more.
