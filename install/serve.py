@@ -171,10 +171,10 @@ def serving_mode(environ, profile, world):
                  ATLAS_GLM_FP4L_DECODE_A16='1' if mode == 'strict' else '0',
                  ATLAS_GLM_FP4L_KDA_TILED_TWIN='0')
     if mode == 'spark':
-        # Splitting the shared expert rounds each partial BF16 output before
-        # routed/shared blending and all-reduce. The matched C4 arithmetic
-        # regression passes only with the full shared output blended afterward.
-        flags['ATLAS_GLM_SHARED_TP_SPLIT'] = '0'
+        # FP32-partial shared TP split keeps full FP32 reduction across ranks
+        # and rounds to BF16 once before the routed/shared blend (40/40 C4
+        # arithmetic incl. -381530, 10/12 24K needles, 8/8 C8 batch invariant).
+        flags['ATLAS_GLM_SHARED_TP_SPLIT'] = '1'
         # Requests with structured output (response_format) join the pass
         # that verifies every other stream's drafts, each row picked under
         # its grammar mask, instead of taking a pass each: same tokens,

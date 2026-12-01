@@ -58,13 +58,15 @@ class ServingModes(unittest.TestCase):
         self.assertEqual(env["ATLAS_GLM_DECODE_FUSE"], "1")
         self.assertNotIn("ATLAS_NO_DFLASH_DRAFTER_NVFP4", env)
 
-    def test_spark_disables_shared_split_rounding_that_failed_arithmetic(self):
+    def test_spark_enables_fp32_shared_split_while_strict_stays_unsplit(self):
         for profile in ("4x1m", "4x512k", "8x128k"):
             self.profile = json.loads((HERE / f"profiles/{profile}.json").read_text())
             _, env = self.launch("spark")
-            self.assertEqual(env.get("ATLAS_GLM_SHARED_TP_SPLIT"), "0")
+            self.assertEqual(env.get("ATLAS_GLM_SHARED_TP_SPLIT"), "1")
             self.assertEqual(env["ATLAS_GLM_FP4L_KDA_MXFP8_DECODE"], "0")
             self.assertEqual(env["ATLAS_GLM_FP4L_SHARED_FP8"], "0")
+            _, strict_env = self.launch("strict")
+            self.assertEqual(strict_env.get("ATLAS_GLM_SHARED_TP_SPLIT"), "0")
 
     def test_pair_quantized_gathers_are_spark_only(self):
         _, env = self.launch("spark")
