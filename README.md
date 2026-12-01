@@ -96,16 +96,16 @@ This compares full published stacks on identical hardware: SparkGLM serves NVIDI
 
 | Metric (medians, `n=5` decode / `n=3` prefill & concurrency / `n=1` quality) | **SparkGLM v0.3.7** | KindlingAI `gr8 v1.2.0` | MiaAI-Lab `1104` (TF 1.3.0) |
 |---|---:|---:|---:|
-| **Decode · code / prose / structured (tok/s)** | **68.2 / 39.6 / 93.7** | 63.8 / 36.6 / 88.2 | 62.0 / 34.2 / 88.3 |
+| **Decode · code / prose / structured (tok/s)** | **68.2 / 39.6 / 93.7** | 63.8 / 36.6 / 88.2 | 62.0 / 34.5 / 89.7 |
 | Decode completion gates | 15/15 | 15/15 | 15/15 |
-| **Cold prefill · 8K / 32K / 64K / 128K (tok/s)** | **3,017 / 3,251 / 3,256 / 3,195** | 1,738 / 1,746 / 1,706 / 1,619 | 1,289 / 1,348 / 1,351 / 1,339 |
-| **Cold prefill · 256K (tok/s · TTFT)** | **3,023** (86.7 s) | *exceeds 262K cap* | 1,314 (199.5 s) |
-| **Warm replay TTFT · 8K / 32K / 64K / 128K / 256K (s)** | **0.15 / 0.16 / 0.17 / 0.18 / 0.20** | 4.71 / 4.96 / 5.26 / 5.86 / — | 6.36 / 24.30 / 48.52 / 98.04 / 199.28 |
-| **Staggered C4 · 4×16K cold arrivals (median wall, s)** | **43.21** (4/4 streams) | 76.59\* (3/4 visible) | 82.23 (4/4 streams) |
-| **Short-code concurrency · C1 / C2 / C4 / C8 (agg tok/s)** | **51.9** / 66.1 / 81.1 / 80.9 | 50.1 / 64.0 / 81.9 / 82.2 | 50.0 / **67.6** / **89.5** / **88.8** |
-| **RigMark Quality · task checks passed** | **4/4** (103.8 s) | **4/4**\* (117.2 s) | **4/4** (**97.9 s**) |
+| **Cold prefill · 8K / 32K / 64K / 128K (tok/s)** | **3,017 / 3,251 / 3,256 / 3,195** | 1,738 / 1,746 / 1,706 / 1,619 | 1,333 / 1,394 / 1,398 / 1,384 |
+| **Cold prefill · 256K (tok/s · TTFT)** | **3,023** (86.7 s) | *exceeds 262K cap* | 1,361 (192.6 s) |
+| **Warm replay TTFT · 8K / 32K / 64K / 128K / 256K (s)** | **0.15 / 0.16 / 0.17 / 0.18 / 0.20** | 4.71 / 4.96 / 5.26 / 5.86 / — | 6.14 / 23.51 / 46.93 / 94.88 / 192.39 |
+| **Staggered C4 · 4×16K cold arrivals (median wall, s)** | **43.21** (4/4 streams) | 76.59\* (3/4 visible) | 80.03 (4/4 streams) |
+| **Short-code concurrency · C1 / C2 / C4 / C8 (agg tok/s)** | **51.9** / 66.1 / 81.1 / 80.9 | 50.1 / 64.0 / 81.9 / 82.2 | 50.3 / **68.0** / **90.2** / **89.5** |
+| **RigMark Quality · task checks passed** | **4/4** (103.8 s) | **4/4**\* (117.2 s) | **4/4** (**96.9 s**) |
 
-\*KindlingAI `gr8` ran with `ALLOW_THINKING_OFF=1` for C4; Stream 2 still emitted 400 reasoning tokens and 0 visible content tokens on all 3 measured C4 rounds, and its 4/4 quality task checks were flagged `model_match=false` by `rigmark-quality`'s hardcoded Toilgate alias for `glm-5.3-flash`.
+\*KindlingAI `gr8` ran with `ALLOW_THINKING_OFF=1` for C4; Stream 2 still emitted 400 reasoning tokens and 0 visible content tokens on all 3 measured C4 rounds, and its 4/4 quality task checks were flagged `model_match=false` by `rigmark-quality`'s hardcoded Toilgate alias for `glm-5.3-flash`. Mia `1104`'s launcher needed a dual-rail GID fix (`NCCL_IB_ADDR_FAMILY=AF_INET` + `NCCL_IB_ROCE_VERSION_NUM=2` + `TF_ROCE_HCA`) to keep both ConnectX-7 rails active when one host's PCIe twins used asymmetric GID indices; see [conditions and scope notes](results/2026-12-01-tp2-competitors/RESULT.md#conditions-and-scope-notes).
 
 [Full comparative report, four-panel chart and per-contender scorecards](results/2026-12-01-tp2-competitors/RESULT.md) · [v0.3.7 release scorecard](results/sparkmodelbench-v0.3.7/CARD.md) · [v0.3.6 scorecard and 512K/1M prefill sweep](results/sparkmodelbench-v0.3.6/CARD.md)
 
