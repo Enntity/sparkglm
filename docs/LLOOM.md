@@ -9,7 +9,7 @@ lloom runtime-start glm53-flash-atlas-cluster
 ```
 
 The recipe pins a SparkGLM release and uses the same image, profiles and
-engine. Its current version, 7, installs SparkGLM 0.3.6 in Spark mode. Options
+engine. Its current version, 9, installs SparkGLM 0.3.7 in Spark mode. Options
 pick the deployment:
 
 | Option | Values | Default |
@@ -98,7 +98,7 @@ lloom setup --recipe linux-nvidia-dgx-spark-glm53-atlas --model sage-s2.1-flash 
   and decoded 38.6 / 67.9 / 90.0 tok/s (prose, code, structured) against
   GLM-5.3-Flash's 37.7 / 66.1 / 88.8 on the same pair. Its prompt cache pool
   read 2.22M tokens against GLM-5.3-Flash's 2.38M in consecutive starts.
-- It needs 0.3.6: on 0.3.5 Sage returned forced tool calls as text
+- It needs 0.3.6 or later: on 0.3.5 Sage returned forced tool calls as text
   ([results](../results/2026-11-18-0.3.6/RESULT.md)).
 - Not run: Sage on four Sparks, with `--memory shared` or with `--streams 8`.
 - The values match `./start.sh --model`. The earlier `glm53-flash` and

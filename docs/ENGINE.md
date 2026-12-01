@@ -7,9 +7,36 @@ SparkGLM runs [Atlas](https://github.com/Atlas-Inf/atlas), built from
 target `glm-5.3-flash`. [`install/build.sh`](../install/build.sh)
 refuses any other tree.
 
-`spark` is Atlas-Inf `main` plus Enntity's open Atlas-Inf pull requests,
-merged in. The pinned snapshot is `6bb95b52` (tree `7635878b`): the 0.3.5
-engine plus two fixes.
+`spark` is Atlas-Inf `main` (merged through `cb4dcf9a7`) plus Enntity's open
+Atlas-Inf pull requests and DGX Spark optimizations. The pinned snapshot for
+**0.3.7** is `4d9cccfbb` (tree `b9b77d92`): the 0.3.6 engine plus the Phases 1–4
+audit optimizations.
+
+- **Prefill (2K–1M):** 2-pass bit-exact radix indexer top-k (2.96× faster at
+  172K), TP-2 compact + beside index split (3–9× faster exchange), shared W8A8
+  activation quantization, zero-copy MLA KV write, and full BF16-Q `tc_pipe`
+  sparse prefill across 2K–1M (`12.7 ms` vs `24.0 ms` at `<=32K`). Cold prefill
+  rises 5–12% across 8K–256K (`3,040–3,278 tok/s` against 0.3.6's `2,839–3,076`).
+- **Decode and concurrency:** split-head greedy fast-path, batched DFlash2,
+  zero-sync RDMA commands, UMA verify readback, empty-slab MMA skip, TP-2
+  `VerifyPieces` under `--kv-shard` plus multi-owner `LongVerifyPieces`,
+  FP32-partial shared-expert TP split in Spark mode (Strict stays unsplit), and
+  64-row decode invariance (8/8 exact through C8 on `8x128k` at `98.23 tok/s`).
+- **Memory and cold start:** GLM-5 memory diet and loader cleanup cut cold
+  start from 54 s to 40 s (-26%) and grow the KV pool from 133,393 to 169,130
+  blocks (+26.8% at `util=0.91` with `--kv-shard` and display carveout; 248,222
+  blocks in Strict).
+
+0.3.7 is the current release to install on two Sparks (TP-2). It qualified on a
+DGX Spark pair in Spark and Strict modes on 2026-12-01 (109/109 `qualify.py`,
+36/36 `guardlog.py`, 40/40 four-digit arithmetic including `-381530`,
+`ATLAS_IMAGE_CHECKS=1`, [release scorecard](../results/sparkmodelbench-v0.3.7/CARD.md),
+and [five-lane TP-2 head-to-head](../results/2026-12-01-tp2-competitors/RESULT.md)
+passing 4/4 RigMark Quality tasks). TP-4 profiles and paths are updated and
+unit-tested; live TP-4 hardware qualification awaits a four-Spark rig, so 0.3.6
+remains the last hardware-qualified four-Spark release until then.
+
+0.3.6 pinned `6bb95b52` (tree `7635878b`): the 0.3.5 engine plus two fixes.
 
 - **The closure-attestation check passes in a one-model build**
   ([Enntity/atlas#38](https://github.com/Enntity/atlas/pull/38), Atlas-Inf
@@ -30,7 +57,8 @@ engine plus two fixes.
   checkpoint of the same architecture, did not: 12 of the live suite's 109
   cases failed on 0.3.5 and none do on 0.3.6.
 
-0.3.6 is the release to install on two Sparks and on four. It qualified on a
+0.3.6 was the release to install on two Sparks until 0.3.7 and remains the
+latest hardware-qualified TP-4 release. It qualified on a
 DGX Spark pair (TP-2, Spark mode) on 2026-11-18 against 0.3.5
 ([results](../results/2026-11-18-0.3.6/RESULT.md)). The same day it was
 installed through LLooM's recipe; its Strict output and its image and video

@@ -3,6 +3,8 @@
 
 Three ways to serve **GLM-5.3-Flash** on the same idle pair of NVIDIA DGX Sparks (GB10, 128 GB unified memory each, direct dual-rail ConnectX-7 RoCE v2), measured back-to-back with [SparkModelBench](https://github.com/Enntity/sparkmodelbench) at commit `144d125` (RigMark protocol 1.3.0 @ `946394fa`, RigMark Quality @ `Enntity/rigmark-quality@452be9d` for [alexellis/rigmark-quality#8](https://github.com/alexellis/rigmark-quality/pull/8)), using the same `--comparison-id` and `--trial` salt (`glm53-tp2-h2h-20261201`), `--effort low`, head-node loopback client, and all five lanes (`decode`, `prefill`, `c4`, `quality`, `concurrency`).
 
+![SparkGLM v0.3.7 head-to-head headliner on 2 x DGX Spark](headliner.png)
+
 ![GLM-5.3-Flash on 2 x DGX Spark (TP2) SparkModelBench comparison](comparison.png)
 
 ## Contenders
@@ -60,7 +62,8 @@ Medians across SparkModelBench repetitions (`n=5` decode, `n=3` pairs per prefil
 - [sparkglm-v0.3.7-CARD.md](sparkglm-v0.3.7-CARD.md) — SparkGLM v0.3.7 five-lane scorecard
 - [kindlingai-gr8-v1.2.0-CARD.md](kindlingai-gr8-v1.2.0-CARD.md) — KindlingAI `gr8 v1.2.0` five-lane scorecard
 - [mia-1104-tf1.3.0-CARD.md](mia-1104-tf1.3.0-CARD.md) — MiaAI-Lab `1104` (TensorFold 1.3.0) five-lane scorecard
-- [comparison.png](comparison.png) — Summary chart of the four throughput/latency lanes
+- [headliner.png](headliner.png) — Competitive headliner graphic (single-stream decode, cold prefill, staggered C4, and warm replay)
+- [comparison.png](comparison.png) — Four-panel comparative chart across decode, cold prefill, staggered C4, and short-code concurrency
 - [SHA256SUMS](SHA256SUMS) — Checksums for every published file in this directory
 
 Complete unedited run directories (`rigmark.json`, `prefill-*.json`, `c4-*.json`, `concurrency.json`, `quality/*.json`, `result.json`, and each run's `SHA256SUMS`) are archived in private research storage (`sparkglm-research/experiments/2026-12-01-tp2-h2h-competitors/`).
