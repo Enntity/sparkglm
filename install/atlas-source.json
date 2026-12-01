@@ -1,10 +1,10 @@
 {
   "schema": "sparkglm.atlas-engine-source/v2",
-  "note": "Enntity/atlas spark at merge 6bb95b52: the 0.3.5 engine (59ead299) plus two fixes, Enntity/atlas#33 and #38. With tool_choice required or a named tool, the first token of the call is the native <tool_call> token; the tag spelled out as text is no longer legal there. Output is unchanged wherever the model already opened with the native token, which GLM-5.3-Flash FP4-Local does. Enntity/atlas#38 (Atlas-Inf #250): the closure-attestation test expects the targets a one-model build resolved, so the image's full-suite release check passes; serving code is unchanged.",
+  "note": "Enntity/atlas spark at merge 4d9cccfbb (Atlas-Inf main cb4dcf9a7 + opt/sparkglm-20261130): Phases 1-4 audit optimizations — split-head greedy fast-path, batched DFlash2, zero-sync RDMA commands, UMA verify readback, GLM-5 memory diet & fast cold start (40s boot, +27% KV pool), 64-row decode invariance (8/8 exact through C8 on 8x128k), empty-slab MMA skip, TP2 VerifyPieces under --kv-shard + multi-owner LongVerifyPieces, FP32-partial shared-expert TP split in Spark mode, TP2 compact+beside index split, 2-pass bit-exact radix top-k (2.96x faster), shared W8A8 activation quantization, zero-copy MLA KV write, and tc_pipe sparse prefill across 2K-1M.",
   "repository": "https://github.com/Enntity/atlas.git",
   "branch": "spark",
-  "commit": "6bb95b52c173f2df488a74a7d3570c50110b8f6c",
-  "tree": "7635878b0505484e77a105075c4b1e28ec399634",
+  "commit": "4d9cccfbb34dab22d45f0fd8e59543e2fdcefe9f",
+  "tree": "b9b77d926e2380ab4e8dd0550a29f3c4cbbdebed",
   "kernel_target": "glm-5.3-flash",
   "license": "AGPL-3.0-only"
 }
