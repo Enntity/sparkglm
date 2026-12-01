@@ -55,6 +55,25 @@ class Fabric(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'ambiguous'):
             fabric.resolve(LEFT+'\nleft0 nic0 192.0.2.3/24', RIGHT, 'left0', 'right7')
 
+    def test_same_cable_dual_rail_spark_pair_auto_discovers_both_rails(self):
+        # GB10 ConnectX-7 dual PCIe-domain cable: two RDMA devices on the same
+        # PCI bus:dev.fn slot on both Sparks auto-pair in subnet order.
+        spark0 = ('roceP2p1s0f0 enP2p1s0f0np0 10.100.193.2/24 01:00.0\n'
+                  'rocep1s0f0 enp1s0f0np0 10.100.192.2/24 01:00.0')
+        spark1 = ('rocep1s0f0 enp1s0f0np0 10.100.192.1/24 01:00.0\n'
+                  'roceP2p1s0f0 enP2p1s0f0np0 10.100.193.1/24 01:00.0')
+        self.assertEqual(
+            fabric.resolve(spark0, spark1),
+            ['rocep1s0f0,roceP2p1s0f0', 'enp1s0f0np0', '10.100.192.2',
+             'rocep1s0f0,roceP2p1s0f0', 'enp1s0f0np0', '10.100.192.1'])
+        # Two distinct physical cables (different PCI slots) remain ambiguous.
+        two_cables_0 = ('rocep1s0f0 enp1s0f0np0 10.100.192.2/24 01:00.0\n'
+                        'rocep1s0f1 enp1s0f1np1 10.100.196.2/24 01:00.1')
+        two_cables_1 = ('rocep1s0f0 enp1s0f0np0 10.100.192.1/24 01:00.0\n'
+                        'rocep1s0f1 enp1s0f1np1 10.100.196.1/24 01:00.1')
+        with self.assertRaisesRegex(ValueError, 'ambiguous'):
+            fabric.resolve(two_cables_0, two_cables_1)
+
     def test_top_level_failure_precedes_docker_and_model_directories(self):
         # Override only inventory acquisition; run the real start.sh control flow.
         with tempfile.TemporaryDirectory() as tmp:

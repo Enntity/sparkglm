@@ -14,7 +14,7 @@ usage: start-node.sh --rank 0-3 --leader-address IP --model-root DIR --image TAG
                      [--mode spark|strict] [--strict-mtp] [--profile 4x1m|4x512k|8x128k|4x1m-tp4|FILE] [--gpu-memory-utilization 0.80-0.95 (0.60- on four Sparks)]
                      [--prefix-cache-dir DIR [--prefix-cache-gb 16-100]]
                      [--display-carveout] [--kv-shard] [--no-fabric-siblings] [--checkpoint NAME]
-                     [--tool-guard on|off] [--tool-guard-allow-hosts HOST,...]
+                     [--tool-guard on|off|stream] [--tool-guard-allow-hosts HOST,...]
                      [--tool-guard-deny-hosts HOST,...] [--tool-guard-max-bytes BYTES]
                      [--thinking-off low|reference]
                      [--cuda-cache DIR] [--name NAME]
@@ -115,7 +115,7 @@ done
 if [[ $mode_given == 0 ]]; then mode=spark; fi
 [[ $mode == spark || $mode == strict ]] || { echo "--mode must be spark or strict" >&2; exit 2; }
 [[ $strict_mtp == 0 || $mode == strict ]] || { echo "--strict-mtp requires --mode strict" >&2; exit 2; }
-[[ $guard == on || $guard == off ]] || { echo "--tool-guard must be on or off" >&2; exit 2; }
+[[ $guard == on || $guard == off || $guard == stream ]] || { echo "--tool-guard must be on, off or stream" >&2; exit 2; }
 [[ $guard_max =~ ^[1-9][0-9]{0,7}$ && $guard_max -le 67108864 ]] || { echo "invalid --tool-guard-max-bytes" >&2; exit 2; }
 [[ -z $thinking_off || $thinking_off == low || $thinking_off == reference ]] || { echo "--thinking-off must be low or reference" >&2; exit 2; }
 if [[ $world == 2 ]]; then
