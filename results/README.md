@@ -1,5 +1,7 @@
 # Results
 
+- [TP2 head-to-head: SparkGLM v0.3.7 vs KindlingAI gr8 v1.2.0 and MiaAI-Lab 1104 (TensorFold 1.3.0), 2026-12-01](2026-12-01-tp2-competitors/RESULT.md): matched five-lane SparkModelBench (`144d125`) comparison on the same idle pair of DGX Sparks.
+- [SparkModelBench v0.3.7 scorecard, 2026-12-01](sparkmodelbench-v0.3.7/CARD.md): release qualification scorecard for `v0.3.7` (`Enntity/atlas` `spark` @ `4d9cccfbb`) on two DGX Sparks.
 - [SparkModelBench v0.3.6 scorecard, 2026-11-26](sparkmodelbench-v0.3.6/CARD.md) covers RigMark generation, prefill, quality and staggered C4 on two DGX Sparks.
 
 - [SparkGLM 0.3.6 promotion checks, 2026-11-18](2026-11-18-0.3.6-promotion/RESULT.md): installed through LLooM's recipe from the published image. Strict, image and video output identical to 0.3.5 on a pair; on four Sparks output identical to 0.3.5, 107/109, speed level.

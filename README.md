@@ -5,7 +5,7 @@
 
 # SparkGLM
 
-**SparkGLM 0.3.6** · [Versioning](docs/VERSIONING.md). Run `./start.sh --version`
+**SparkGLM 0.3.7** · [Versioning](docs/VERSIONING.md). Run `./start.sh --version`
 for this checkout, or `./start.sh status` for the version and image IDs on both ranks.
 
 GLM-5.3-Flash on two or four NVIDIA DGX Sparks, served by the
@@ -83,30 +83,28 @@ and two-cycle disk-restore checks passed. All release profiles protect matched
 prefix blocks from being rewritten during another request's prefill. See the
 [manual launcher instructions](docs/INSTALL-MANUAL.md#four-spark-chain-or-ring).
 
-## SparkModelBench scorecard · v0.3.6 on two Sparks
+## SparkModelBench · v0.3.7 head-to-head on two Sparks
 
-We ran GLM-5.3-Flash FP4-Local in Spark mode on two DGX Sparks (TP=2) on November 26, 2026. SparkModelBench pins Alex Ellis’s RigMark and RigMark Quality and selects the workloads and settings. Alex Ellis and OpenFaaS Ltd publish both under the MIT license. Enntity adds the staggered four-request test. [SparkModelBench](https://github.com/enntity/sparkmodelbench) · [RigMark](https://github.com/alexellis/rigmark) · [RigMark Quality](https://github.com/alexellis/rigmark-quality)
+Measured consecutively on the same idle pair of NVIDIA DGX Sparks (TP=2, dual-rail ConnectX-7 RoCE v2) on December 1, 2026 with [SparkModelBench](https://github.com/Enntity/sparkmodelbench) (`144d125`, RigMark protocol 1.3.0, RigMark Quality with [alexellis/rigmark-quality#8](https://github.com/alexellis/rigmark-quality/pull/8), shared trial salt `glm53-tp2-h2h-20261201`, low reasoning effort). Alex Ellis and OpenFaaS Ltd publish RigMark and RigMark Quality under the MIT license; Enntity adds the staggered four-request field guide. [SparkModelBench](https://github.com/Enntity/sparkmodelbench) · [RigMark](https://github.com/alexellis/rigmark) · [RigMark Quality](https://github.com/alexellis/rigmark-quality)
 
-| RigMark generation | Decode (tokens/s) | Time to last output (s) | Output tokens | Completion gates |
-|---|---:|---:|---:|---:|
-| Code | 65.14 | 30.22 | 1,924 | 5/5 |
-| Prose | 37.67 | 27.25 | 1,019 | 5/5 |
-| Structured | 89.32 | 5.54 | 441 | 5/5 |
+This compares full published stacks on identical hardware: SparkGLM serves NVIDIA's QAD-calibrated `FP4-Local` with FP8 KV (`1M` context), KindlingAI `gr8 v1.2.0` (`TUNE=speed`) serves `exlr8 bit349` (~3.49 bpw) with `int4` KV (`262,144` context), and MiaAI-Lab `1104` (TensorFold 1.3.0 + 16 patches) serves 4-bpw EXL3 with FP8 KV (`1M` context).
 
-Generation figures are medians of five runs per workload. Each quality task ran once at low reasoning effort. Time includes grading, and output tokens count all turns.
+| Metric (medians, `n=5` decode / `n=3` prefill & concurrency / `n=1` quality) | **SparkGLM v0.3.7** | KindlingAI `gr8 v1.2.0` | MiaAI-Lab `1104` (TF 1.3.0) |
+|---|---:|---:|---:|
+| **Decode · code / prose / structured (tok/s)** | **68.2 / 39.6 / 93.7** | 63.8 / 36.6 / 88.2 | 62.0 / 34.2 / 88.3 |
+| Decode completion gates | 15/15 | 15/15 | 15/15 |
+| **Cold prefill · 8K / 32K / 64K / 128K (tok/s)** | **3,017 / 3,251 / 3,256 / 3,195** | 1,738 / 1,746 / 1,706 / 1,619 | 1,289 / 1,348 / 1,351 / 1,339 |
+| **Cold prefill · 256K (tok/s · TTFT)** | **3,023** (86.7 s) | *exceeds 262K cap* | 1,314 (199.5 s) |
+| **Warm replay TTFT · 8K / 32K / 64K / 128K / 256K (s)** | **0.15 / 0.16 / 0.17 / 0.18 / 0.20** | 4.71 / 4.96 / 5.26 / 5.86 / — | 6.36 / 24.30 / 48.52 / 98.04 / 199.28 |
+| **Staggered C4 · 4×16K cold arrivals (median wall, s)** | **43.21** (4/4 streams) | 76.59\* (3/4 visible) | 82.23 (4/4 streams) |
+| **Short-code concurrency · C1 / C2 / C4 / C8 (agg tok/s)** | **51.9** / 66.1 / 81.1 / 80.9 | 50.1 / 64.0 / 81.9 / 82.2 | 50.0 / **67.6** / **89.5** / **88.8** |
+| **RigMark Quality · task checks passed** | **4/4** (103.8 s) | **4/4**\* (117.2 s) | **4/4** (**97.9 s**) |
 
-| RigMark Quality task | Checks | Conversation | Elapsed (s) | Output tokens |
-|---|---|---|---:|---:|
-| `python-expiry` | Passed | Finished | 16.20 | 526 |
-| `go-transfer-ledger` | Passed | Finished | 95.00 | 2,726 |
-| `payment-recovery` | Passed | Finished | 8.20 | 263 |
-| `evidence-revisions` | Passed | Finished | 3.60 | 102 |
+\*KindlingAI `gr8` ran with `ALLOW_THINKING_OFF=1` for C4; Stream 2 still emitted 400 reasoning tokens and 0 visible content tokens on all 3 measured C4 rounds, and its 4/4 quality task checks were flagged `model_match=false` by `rigmark-quality`'s hardcoded Toilgate alias for `glm-5.3-flash`.
 
-**Staggered C4.** Four roughly 16K-token prompts arrived one second apart, so incoming prompts shared the server with requests already decoding. All 12 measured streams reached 400 output tokens. The median time from the first request to the end of the round was **45.56 seconds** across three rounds after warm-up.
+![GLM-5.3-Flash on 2 × DGX Spark (TP2) SparkModelBench comparison](results/2026-12-01-tp2-competitors/comparison.png)
 
-![SparkGLM v0.3.6 on two Sparks. First-request prefill peaks at 3,076 tokens/s at 64K and reaches 2,861 tokens/s at 256K, with 91.6 seconds to first token.](results/sparkmodelbench-v0.3.6/prefill.png)
-
-The regular sweep ends at 256K. This run also completed three pairs at 512K and two near 1M before the third was stopped. The graph shows the first request of each pair. The full card includes immediate-replay timings and per-stream C4 measurements. [Full scorecard](results/sparkmodelbench-v0.3.6/CARD.md)
+[Full comparative report and per-contender scorecards](results/2026-12-01-tp2-competitors/RESULT.md) · [v0.3.7 release scorecard](results/sparkmodelbench-v0.3.7/CARD.md) · [v0.3.6 scorecard and 512K/1M prefill sweep](results/sparkmodelbench-v0.3.6/CARD.md)
 
 ## Earlier TP2 and TP4 measurements · October 2026
 
