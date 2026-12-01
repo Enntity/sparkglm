@@ -5,7 +5,7 @@
 
 # SparkGLM
 
-**SparkGLM 0.3.7** · [Versioning](docs/VERSIONING.md). Run `./start.sh --version`
+**SparkGLM 0.3.7** · [Release notes](https://github.com/Enntity/sparkglm/releases/tag/v0.3.7) · [Versioning](docs/VERSIONING.md). Run `./start.sh --version`
 for this checkout, or `./start.sh status` for the version and image IDs on both ranks.
 
 GLM-5.3-Flash on two or four NVIDIA DGX Sparks, served by the
@@ -15,13 +15,16 @@ API. TP4 supports a switchless chain or an explicitly configured ring.
 The supplied profiles allow up to four concurrent requests with a per-request
 limit of the model's full 1M context; a TP2 profile also offers eight slots at 128K.
 
-The [2026-10-21 unified release](https://github.com/Enntity/sparkglm/releases/tag/unified-20261021)
-ships one image for both sizes and modes. Spark, the default, uses the
-measured, qualified FP4 conversions and DFlash2; Strict preserves the
-checkpoint's weight formats. Focused TP4 chain/ring, native-MTP concurrency and cache-restore
-checks extend the retained TP2 validation.
-[Release identity, benchmarks and raw receipts](results/2026-10-21-unified-release/RESULT.md)
-record the tested configurations and remaining limits.
+[0.3.7](https://github.com/Enntity/sparkglm/releases/tag/v0.3.7) ships the
+Phases 1–4 engine optimizations on `Enntity/atlas` `spark` (`4d9cccfbb`): cold
+prefill up 5–12% across 8K–256K (`3,256–3,278 tok/s` at 64K), single-stream
+decode up 5–8%, cold start cut from 54 s to 40 s, KV pool up 27%, and 64-row
+decode invariance through C8. Qualified on a two-Spark pair on December 1, 2026
+([head-to-head report](results/2026-12-01-tp2-competitors/RESULT.md),
+[release scorecard](results/sparkmodelbench-v0.3.7/CARD.md)); TP4 profiles and
+paths are updated and unit-tested, with live four-Spark qualification pending
+four-Spark hardware. Spark, the default mode, uses calibrated FP4 conversions
+and DFlash2; Strict preserves the checkpoint's weight formats.
 
 ```sh
 git clone https://github.com/Enntity/sparkglm.git
@@ -87,6 +90,8 @@ prefix blocks from being rewritten during another request's prefill. See the
 
 Measured consecutively on the same idle pair of NVIDIA DGX Sparks (TP=2, dual-rail ConnectX-7 RoCE v2) on December 1, 2026 with [SparkModelBench](https://github.com/Enntity/sparkmodelbench) (`144d125`, RigMark protocol 1.3.0, RigMark Quality with [alexellis/rigmark-quality#8](https://github.com/alexellis/rigmark-quality/pull/8), shared trial salt `glm53-tp2-h2h-20261201`, low reasoning effort). Alex Ellis and OpenFaaS Ltd publish RigMark and RigMark Quality under the MIT license; Enntity adds the staggered four-request field guide. [SparkModelBench](https://github.com/Enntity/sparkmodelbench) · [RigMark](https://github.com/alexellis/rigmark) · [RigMark Quality](https://github.com/alexellis/rigmark-quality)
 
+![SparkGLM v0.3.7 head-to-head on 2 × DGX Spark](results/2026-12-01-tp2-competitors/headliner.png)
+
 This compares full published stacks on identical hardware: SparkGLM serves NVIDIA's QAD-calibrated `FP4-Local` with FP8 KV (`1M` context), KindlingAI `gr8 v1.2.0` (`TUNE=speed`) serves `exlr8 bit349` (~3.49 bpw) with `int4` KV (`262,144` context), and MiaAI-Lab `1104` (TensorFold 1.3.0 + 16 patches) serves 4-bpw EXL3 with FP8 KV (`1M` context).
 
 | Metric (medians, `n=5` decode / `n=3` prefill & concurrency / `n=1` quality) | **SparkGLM v0.3.7** | KindlingAI `gr8 v1.2.0` | MiaAI-Lab `1104` (TF 1.3.0) |
@@ -102,23 +107,28 @@ This compares full published stacks on identical hardware: SparkGLM serves NVIDI
 
 \*KindlingAI `gr8` ran with `ALLOW_THINKING_OFF=1` for C4; Stream 2 still emitted 400 reasoning tokens and 0 visible content tokens on all 3 measured C4 rounds, and its 4/4 quality task checks were flagged `model_match=false` by `rigmark-quality`'s hardcoded Toilgate alias for `glm-5.3-flash`.
 
-![GLM-5.3-Flash on 2 × DGX Spark (TP2) SparkModelBench comparison](results/2026-12-01-tp2-competitors/comparison.png)
+[Full comparative report, four-panel chart and per-contender scorecards](results/2026-12-01-tp2-competitors/RESULT.md) · [v0.3.7 release scorecard](results/sparkmodelbench-v0.3.7/CARD.md) · [v0.3.6 scorecard and 512K/1M prefill sweep](results/sparkmodelbench-v0.3.6/CARD.md)
 
-[Full comparative report and per-contender scorecards](results/2026-12-01-tp2-competitors/RESULT.md) · [v0.3.7 release scorecard](results/sparkmodelbench-v0.3.7/CARD.md) · [v0.3.6 scorecard and 512K/1M prefill sweep](results/sparkmodelbench-v0.3.6/CARD.md)
+### Prefill across context lengths
+
+Across the 8K–256K standard suite on two Sparks, 0.3.7 raises cold prefill 5–12% over 0.3.6 (`3,040–3,278 tok/s`, with warm immediate replays at `0.15–0.19 s` on 100% prefix-cache hits). The shaded region retains 0.3.6's extended sweep through 512K and ~1M tokens.
+
+![SparkGLM v0.3.7 vs v0.3.6 prefill rate and time to first token across context lengths](results/sparkmodelbench-v0.3.7/prefill.png)
 
 ## Earlier TP2 and TP4 measurements · October 2026
 
 Spark mode, GPU clocks uncapped, two repetitions per workload. Every response
 stopped naturally below the 4,096-token allowance. These are **medians**, not
-best runs. The cards round these same measurements to one decimal place.
+best runs. The repository cards pair the v0.3.7 TP2 medians above with the
+retained October 2026 TP4 Ring medians below.
 
-| Workload | TP2 (tok/s) | TP4 chain (tok/s) | TP4 ring (tok/s) |
+| Workload | TP2 (Oct 2026, tok/s) | TP4 chain (tok/s) | TP4 ring (tok/s) |
 |---|---:|---:|---:|
 | Prose | 37.489 | 57.145 | 58.328 |
 | Code | 67.166 | 104.147 | 106.368 |
 | Structured | 89.752 | 137.936 | 141.363 |
 
-TP2 ran the published image from a fresh public clone. TP4 ran the qualified
+TP2 ran the published October 2026 image from a fresh public clone. TP4 ran the qualified
 RC with identical executable, native libraries, launcher and profile bytes;
 the published image adds source-provenance metadata only. Both use the same
 quick RigMark-derived requests, low reasoning effort and timing calculation.
@@ -126,11 +136,10 @@ Each chain/ring repetition has identical output, reasoning and stream hashes.
 Ring improves TP4 medians by 2.07–2.48%; two repetitions do not establish
 statistical significance. [All repetitions, configurations and raw outputs](results/2026-10-21-unified-release/RESULT.md).
 
-The cards also show the retained TP2 Spark cold-64K prefill median of **3,008
-tok/s** (3,008.119 before rounding; repetitions 3,001.870 and 3,014.369).
-The same qualification measured 2,749 tok/s at 8K and 2,849 at 32K. This is
-prior TP2 qualification data, labeled as such on the cards, not a new TP4
-prefill measurement. [Prefill receipts](results/2026-10-20-tp2-qualification/RESULT.md#decode-and-serving-performance).
+The October 2026 TP2 Spark qualification measured a cold-64K prefill median of
+3,008 tok/s (3,008.119 before rounding; 2,749 at 8K and 2,849 at 32K;
+[receipts](results/2026-10-20-tp2-qualification/RESULT.md#decode-and-serving-performance)).
+0.3.7 raises cold 64K prefill to 3,256–3,278 tok/s on the same hardware class.
 
 Retained TP2 Kindling results use the adapted zero-thinking-budget harness,
 `8x128k`, uncapped GPU clocks, and 512/768-token output limits: 80 measured
@@ -222,7 +231,13 @@ arrival order, so the first of four 16K-token prompts gets its first token in
 model could answer as text; GLM-5.3-Flash's output is unchanged. Before it
 became the release to install it was
 [installed through LLooM, run in Strict mode and with images, and run on four Sparks](results/2026-11-18-0.3.6-promotion/RESULT.md),
-with output identical to 0.3.5's each time. Rows
+with output identical to 0.3.5's each time.
+[0.3.7](https://github.com/Enntity/sparkglm/releases/tag/v0.3.7) merges the
+Phases 1–4 engine optimizations (`Enntity/atlas` `4d9cccfbb`), raising TP2
+decode 5–8%, cold prefill 5–12%, and KV pool capacity 27% while cutting boot
+time from 54 s to 40 s
+([release scorecard](results/sparkmodelbench-v0.3.7/CARD.md),
+[TP2 head-to-head](results/2026-12-01-tp2-competitors/RESULT.md)). Rows
 not re-run on 2026-10-17 keep their earlier receipts linked above. Against RC4 on the NVFP4
 checkpoint, FP4-Local prefills 2–5% faster and RigMark decode is 1–6% slower:
 the QAD weights change how often the drafter's proposals are accepted, so
@@ -517,30 +532,20 @@ settings, plus SparkGLM’s staggered C4 scenario.
 ## The engine
 
 Atlas is built from the public [Enntity fork](https://github.com/Enntity/atlas)
-at the immutable tag
-[`sparkglm/atlas-20261021-unified`](https://github.com/Enntity/atlas/tree/sparkglm/atlas-20261021-unified),
-commit `f4d95a100516338c938a4524e23a65a2c4c3206e`. The exact commit and tree
-are pinned in [`install/atlas-source.json`](install/atlas-source.json).
+on branch `spark`, currently pinned at commit
+`4d9cccfbb34dab22d45f0fd8e59543e2fdcefe9f` (tree
+`b9b77d926e2380ab4e8dd0550a29f3c4cbbdebed`) for SparkGLM 0.3.7. The exact
+commit, tree, and kernel target (`glm-5.3-flash`) are pinned in
+[`install/atlas-source.json`](install/atlas-source.json); `install/build.sh`
+refuses any other tree.
 
-The fork keeps stable `spark-shared`, `sparkglm` and `sparkqwen` branches.
-This release extends the published SparkGLM FP4-Local foundation without
-changing the shared or Qwen branches. Its layers are Atlas-Inf `7ffd183f`,
-the shared Spark layer `a9464810`, and the accepted SparkGLM release.
-Model-independent additions remain in the product layer pending the next
-shared refresh. See the [branch and release index](https://github.com/Enntity/atlas/blob/enntity/releases/docs/PUBLISHED_RELEASES.md).
-
-The accepted source export has the same runtime code as the qualified RC;
-one documentation example replaces a lab address with an example address.
-The published image preserves the tested executable, native libraries,
-launcher and profile bytes. Its source manifest and release labels were
-repacked, with the source mapping and runtime hashes recorded in the
-[release provenance](results/2026-10-21-unified-release/RESULT.md).
-This is not a claim of an independent cold rebuild or complete upstream CI
-qualification. Product checks and the affected Linux/GPU checks are listed
-with their receipts.
-
-[Engine behavior and switches](docs/ENGINE.md) describe the current modes.
-Historical [shared-engine](results/2026-10-15-shared-engine/RESULT.md) and
+`spark` tracks upstream [Atlas-Inf/atlas](https://github.com/Atlas-Inf/atlas)
+`main` (merged through `cb4dcf9a7`) plus Enntity's DGX Spark optimizations and
+serving fixes. [Engine behavior, release history and switches](docs/ENGINE.md)
+document each release pin, the Strict and Spark precision policies, and the
+switches set by each profile. Historical
+[unified-release provenance](results/2026-10-21-unified-release/RESULT.md),
+[shared-engine](results/2026-10-15-shared-engine/RESULT.md) and
 [vision-prefix-cache](results/2026-10-14-vision-prefix-cache/RESULT.md)
 comparisons retain their original identities and scope.
 

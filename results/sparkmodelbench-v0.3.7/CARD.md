@@ -14,6 +14,8 @@ Serving measurements and quality tasks by **Alex Ellis, OpenFaaS Ltd**. [RigMark
 | payment-recovery | True | True | 8.10 | 254 |
 | evidence-revisions | True | True | 3.90 | 127 |
 
+*Note: This release qualification run used SparkModelBench `2b9ce8c` prior to [alexellis/rigmark-quality#8](https://github.com/alexellis/rigmark-quality/pull/8) (empty-account evaluator mismatch in `go-transfer-ledger`). On the updated suite (`144d125`), the same v0.3.7 image passed **4/4** RigMark Quality tasks ([TP2 head-to-head scorecard](../2026-12-01-tp2-competitors/sparkglm-v0.3.7-CARD.md)).*
+
 ## RigMark · generation, median
 
 | Workload | Tok/s | Last output (s) | Output tokens | Gates |
@@ -42,3 +44,5 @@ Median measured wall time **42.77 s**.
 | 65536 | 19.99 | 3,278.01 | 0.15 | 424,607.21 | zero cached tokens reported |
 | 131072 | 40.86 | 3,208.12 | 0.17 | 781,763.31 | zero cached tokens reported |
 | 262144 | 86.28 | 3,038.36 | 0.19 | 1,405,710.92 | zero cached tokens reported |
+
+![SparkGLM v0.3.7 vs v0.3.6 prefill rate and time to first token on two Sparks](prefill.png)
