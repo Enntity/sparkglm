@@ -108,14 +108,27 @@ pick_ring() {
 host_name() { if (($1)); then echo "${workers[$1 - 1]}"; else echo here; fi; }
 
 # NCCL's startup sockets join every rank's interface address to every other's.
-# Across point-to-point links that takes host routes and forwarding, which the
-# launcher does not set up; without them the far ranks retry for hours.
+# Across point-to-point links that takes host routes and forwarding; without
+# them the far ranks retry for hours. The launcher adds the routes a host lacks
+# (sudo; FABRIC_ROUTES=0 to skip) and never replaces one: another stack on the
+# same Sparks may route these addresses its own way, and the ping below checks
+# whatever route is there. Forwarding stays yours to allow (see the docs).
+add_routes() {  # each host's port inventory, this host first
+  local rank host dst via dev src
+  python3 fabric.py routes "$@" | while read -r rank host dst via dev src; do
+    run_at "$host" "ip -4 route show $dst/32 | grep -q . || {
+      sudo -n ip route add $dst/32 via $via dev $dev src $src && echo '  added $dst/32 via $via dev $dev src $src on $(host_name "$host")'; }" ||
+      { echo "could not add the route to $dst on $(host_name "$host") (needs passwordless sudo for ip; or set FABRIC_ROUTES=0 and add it by hand)" >&2; return 2; }
+  done
+}
+
 check_sockets() {  # each host's port inventory, this host first
   local inventories=("$@") hosts=() addrs=() rank host iface rest src dst others unreachable failed=0
   while read -r rank host _ iface rest; do
     hosts[rank]=$host
     addrs[rank]=$(awk -v i="$iface" '$2 == i {sub(/\/.*/, "", $3); print $3; exit}' <<< "${inventories[host]}")
   done <<< "$plan"
+  if [[ ${FABRIC_ROUTES:-1} == 1 ]]; then add_routes "${inventories[@]}" || return 2; fi
   for src in 0 1 2 3; do
     others=()
     for dst in 0 1 2 3; do ((dst == src)) || others+=("${addrs[dst]}"); done
