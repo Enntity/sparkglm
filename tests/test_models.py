@@ -29,7 +29,7 @@ class Models(unittest.TestCase):
         self.assertEqual(converts, [])
         self.assertEqual(len(calls), 2)
         for call in calls:
-            self.assertRegex(call, rf'MODEL_PATH=\S*/models/{repo.replace("/", "--")} ')
+            self.assertRegex(call, rf'MODEL_PATH=\S*/models/models--{repo.replace("/", "--")}/snapshots/[0-9a-f]{{40}} ')
 
     def test_default_is_glm(self):
         self.assert_serves(*self.start('WORKER=w\n', GLM), GLM)

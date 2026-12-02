@@ -5,10 +5,12 @@
 # an overlay that quantizes the 864 BF16 MTP matrices it needs; everything else
 # links back to the original. The default FP4-Local checkpoint needs none.
 # Skips the work when the overlay was already verified with this converter.
+# CHECKPOINT is the source's directory under MODEL_ROOT (default
+# nvidia--GLM-5.3-Flash-NVFP4), such as a Hugging Face cache snapshot.
 set -euo pipefail
-[[ $# == 2 ]] || { echo 'usage: convert.sh MODEL_ROOT IMAGE' >&2; exit 2; }
+[[ $# == 2 || $# == 3 ]] || { echo 'usage: convert.sh MODEL_ROOT IMAGE [CHECKPOINT]' >&2; exit 2; }
 model_root=$(realpath "$1") image=$2
-src="$model_root/nvidia--GLM-5.3-Flash-NVFP4"
+src="$model_root/${3:-nvidia--GLM-5.3-Flash-NVFP4}"
 overlay="$model_root/atlas-overlay"
 marker="$overlay/sparkglm-verified.json"
 [[ -f $src/config.json ]] || { echo "missing checkpoint $src" >&2; exit 2; }

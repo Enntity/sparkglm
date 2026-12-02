@@ -4,6 +4,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -161,10 +162,16 @@ class CheckpointOverride(unittest.TestCase):
             (root/'install/convert.sh').write_text('#!/bin/bash\necho "convert $*" >> "$DOCKER_CALLS"\n'
                                                    'mkdir -p "$1/atlas-overlay" && touch "$1/atlas-overlay/sparkglm-verified.json"\n')
             (root/'.env').write_text(env_text)
+            # A Hugging Face cache holding every pinned snapshot and the .env override.
             models = root/'models'
-            for name in (repo.replace('/', '--'), 'incoai--GLM-5.3-Flash-DFlash2'):
-                (models/name).mkdir(parents=True)
-                (models/name/'config.json').write_text('{}')
+            pins = re.findall(r'([\w.-]+/[\w.-]+)@([0-9a-f]{40})', text)
+            override = dict(re.findall(r'^CHECKPOINT_(REPO|REVISION)=(\S+)$', env_text, re.M))
+            if len(override) == 2:
+                pins.append((override['REPO'], override['REVISION']))
+            for name, revision in pins:
+                snapshot = models/f"models--{name.replace('/', '--')}"/'snapshots'/revision
+                snapshot.mkdir(parents=True, exist_ok=True)
+                (snapshot/'config.json').write_text('{}')
             # Each host's port inventory, keyed by its ssh destination; 'peer' answers the rest.
             inventories = inventories or {'here': 'left nic0 192.0.2.1/24', 'peer': 'right nic1 192.0.2.2/24'}
             (root/'inventory').mkdir()
@@ -183,6 +190,13 @@ class CheckpointOverride(unittest.TestCase):
                 'ssh': '#!/bin/bash\nhost=$3; shift 3\nif [[ "$*" == "bash -s" ]]; then cat >/dev/null; '
                        'cat "$INVENTORY/$host" 2>/dev/null || cat "$INVENTORY/peer"; else bash -c "$*"; fi\n',
                 'docker': '#!/bin/bash\nprintf "%s\\n" "$*" >> "$DOCKER_CALLS"\n',
+                # Every socket address answers but those .env lists in UNREACHABLE.
+                'ping': '#!/bin/bash\n[[ " ${UNREACHABLE:-} " != *" ${*: -1} "* ]]\n',
+                # Never this machine's routing table: only those .env lists in ROUTED exist, and adds succeed.
+                'sudo': '#!/bin/bash\n[[ $1 == -n ]] && shift\nexec "$@"\n',
+                'ip': '#!/bin/bash\nif [[ "$*" == "-4 route show "* ]]; then '
+                      '[[ " ${ROUTED:-} " != *" ${4%/32} "* ]] || echo "$4 via test"; '
+                      'elif [[ $1 != route || $2 != add ]]; then exit 1; fi\n',
                 'curl': '#!/bin/sh\nprintf \'%s\\n\' \"$SMOKE_RESPONSE\"\n'}
             for name, body in scripts.items():
                 path = bindir/name; path.write_text(body); path.chmod(0o755)
@@ -229,7 +243,8 @@ class CheckpointOverride(unittest.TestCase):
         self.assertEqual(len(calls), 2)
         for rank, call in zip(('1', '0'), calls):
             self.assertIn(f'NODE_RANK={rank}', call)
-            self.assertRegex(call, r'MODEL_PATH=\S*/models/nvidia--GLM-5\.3-Flash-FP4-Local ')
+            self.assertRegex(call, r'MODEL_PATH=\S*/models/models--nvidia--GLM-5\.3-Flash-FP4-Local/snapshots/[0-9a-f]{40} ')
+            self.assertRegex(call, r'DRAFTER_PATH=\S*/models/models--incoai--GLM-5\.3-Flash-DFlash2/snapshots/[0-9a-f]{40} ')
             self.assertNotIn('atlas-overlay', call)
 
     def test_env_can_serve_the_nvfp4_checkpoint_through_its_overlay(self):
@@ -256,6 +271,55 @@ class CheckpointOverride(unittest.TestCase):
                 self.assertIn(want, call)
         self.assertIn('rank 1 on d', result.stdout)
         self.assertIn('rank 2 on c', result.stdout)
+        self.assertIn('sockets: every rank reaches', result.stdout)
+
+    def test_missing_host_routes_are_added_and_present_ones_kept(self):
+        ring = dict(zip(('here', 'b', 'c', 'd'), RING))
+        result, calls, _ = self.run_start('WORKER="d b c"\n', 'nvidia/GLM-5.3-Flash-FP4-Local', inventories=ring)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        added = [l for l in result.stdout.splitlines() if l.strip().startswith('added ')]
+        self.assertEqual(len(added), 8)  # two far addresses on each of four hosts
+        self.assertIn('added 10.100.195.2/32 via 10.100.193.1 dev enP2p1s0f0np0 src 10.100.197.1 on here',
+                      result.stdout)
+        result, _, _ = self.run_start('WORKER="d b c"\nROUTED="10.100.195.1 10.100.195.2"\n',
+                                      'nvidia/GLM-5.3-Flash-FP4-Local', inventories=ring)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn('added 10.100.195.', result.stdout)
+        self.assertEqual(result.stdout.count('added 10.100.197.'), 4)
+        result, _, _ = self.run_start('WORKER="d b c"\nFABRIC_ROUTES=0\n',
+                                      'nvidia/GLM-5.3-Flash-FP4-Local', inventories=ring)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn('added ', result.stdout)
+
+    def test_unreachable_socket_address_stops_before_any_rank_starts(self):
+        ring = dict(zip(('here', 'b', 'c', 'd'), RING))
+        result, calls, _ = self.run_start('WORKER="d b c"\nUNREACHABLE=10.100.197.1\n',
+                                          'nvidia/GLM-5.3-Flash-FP4-Local', inventories=ring)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(calls, [])
+        for rank in ('1', '2', '3'):
+            self.assertIn(f'rank {rank} (', result.stderr)
+        self.assertIn('cannot reach 10.100.197.1', result.stderr)
+        self.assertIn('add host routes', result.stderr)
+
+    def test_api_bind_forwards_once_ready_and_only_when_set(self):
+        result, calls, _ = self.run_start('WORKER=test-peer\nAPI_BIND=0.0.0.0\nAPI_PORT=8083\n',
+                                          'nvidia/GLM-5.3-Flash-FP4-Local')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(calls), 3)
+        self.assertIn('--name atlas-sparkglm-api', calls[-1])
+        self.assertIn('TCP-LISTEN:8083,bind=0.0.0.0,fork,reuseaddr TCP:127.0.0.1:8893', calls[-1])
+        self.assertIn('forwarding 0.0.0.0:8083', result.stdout)
+        result, calls, _ = self.run_start('WORKER=test-peer\n', 'nvidia/GLM-5.3-Flash-FP4-Local')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(any('atlas-sparkglm-api' in c for c in calls))
+
+    def test_invalid_api_bind_or_port_is_refused(self):
+        for env in ('API_BIND=all\n', 'API_BIND=0.0.0.0\nAPI_PORT=8893\n', 'API_BIND=0.0.0.0\nAPI_PORT=70000\n'):
+            with self.subTest(env=env):
+                result, calls, _ = self.run_start('WORKER=test-peer\n' + env, 'nvidia/GLM-5.3-Flash-FP4-Local')
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual(calls, [])
 
     def test_half_an_override_is_refused(self):
         for env in ('WORKER=w\nCHECKPOINT_REPO=nvidia/GLM-5.3-Flash-NVFP4\n',

@@ -289,8 +289,10 @@ the per-rank rails.
    pulls or copies the image to the other Sparks.
 2. **Weights.** Downloads [`nvidia/GLM-5.3-Flash-FP4-Local`](https://huggingface.co/nvidia/GLM-5.3-Flash-FP4-Local)
    and the [`incoai/GLM-5.3-Flash-DFlash2`](https://huggingface.co/incoai/GLM-5.3-Flash-DFlash2)
-   drafter at pinned revisions, and copies them to the other Sparks. It uses
-   `hf` when installed and a throwaway container otherwise.
+   drafter at pinned revisions into the Hugging Face cache (`MODEL_ROOT`, by
+   default `~/.cache/huggingface/hub`), reusing snapshots already there, and
+   copies their cache directories to the other Sparks. It uses `hf` when
+   installed and a throwaway container otherwise.
 3. **Overlay, NVFP4 checkpoint only.** FP4-Local needs no on-disk overlay. If
    `.env` selects the NVFP4 checkpoint ([below](#the-checkpoint)), this step
    converts the 864 BF16 MTP matrices Atlas needs to NVFP4 in an overlay on
@@ -309,7 +311,9 @@ Other commands: `./start.sh clock-cap | stop | status | logs [worker [HOST]] | b
 
 The API listens on rank 0's loopback, `http://127.0.0.1:8893/v1`, model
 `glm-5.3-flash-atlas`, with no authentication. Put your own authenticated
-proxy in front of it before exposing it.
+proxy in front of it before exposing it. `API_BIND=0.0.0.0` in `.env` makes
+`./start.sh` forward `API_PORT` (default 8083) to it, unauthenticated, once it is
+ready. Prometheus metrics are at `/metrics`.
 
 ```sh
 curl -s http://127.0.0.1:8893/v1/chat/completions -H 'Content-Type: application/json' -d '{

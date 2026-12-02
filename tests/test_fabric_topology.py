@@ -70,5 +70,26 @@ class Topology(unittest.TestCase):
             fabric.topology(RING[:2])
 
 
+class Routes(unittest.TestCase):
+    """Host routes that carry each rank's socket address to the far ranks'."""
+
+    def test_each_rank_routes_to_the_far_link_through_a_neighbour_on_it(self):
+        lines = fabric.routes(RING)
+        # Sockets: ranks 0 and 1 on .193 (the 0-1 link), ranks 2 and 3 on .113 (the 2-3 link).
+        self.assertEqual(sorted((r, dst) for r, _, dst, *_ in lines),
+                         [(0, '10.100.113.1'), (0, '10.100.113.2'), (1, '10.100.113.1'), (1, '10.100.113.2'),
+                          (2, '10.100.193.1'), (2, '10.100.193.2'), (3, '10.100.193.1'), (3, '10.100.193.2')])
+        # Rank 0 goes through host 3 (on .113) over the last rail of their link; source is its socket.
+        self.assertIn((0, 0, '10.100.113.1', '10.100.197.2', 'enP2p1s0f1np1', '10.100.193.2'), lines)
+        # Rank 1 goes through host 2.
+        self.assertIn((1, 1, '10.100.113.2', '10.100.195.2', 'enP2p1s0f1np1', '10.100.193.1'), lines)
+
+    def test_a_chain_end_routes_through_its_only_neighbour(self):
+        chain = [without(RING[0], '.196.', '.197.'), RING[1], RING[2], without(RING[3], '.196.', '.197.')]
+        firsts = {(r, dst): via for r, _, dst, via, *_ in fabric.routes(chain)}
+        self.assertEqual(firsts[0, '10.100.113.1'], '10.100.193.1')  # host 1, then host 2 onward
+        self.assertEqual(firsts[3, '10.100.193.2'], '10.100.113.1')  # host 2, then host 1 onward
+
+
 if __name__ == '__main__':
     unittest.main()
