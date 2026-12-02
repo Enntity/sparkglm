@@ -437,6 +437,33 @@ class LaunchContract(unittest.TestCase):
                     self.assertNotEqual(run.returncode, 0)
                     self.assertEqual(docker_run, [])
 
+    def test_start_node_serves_hugging_face_cache_snapshots(self):
+        # Snapshot files link into the repository's blobs/, so the whole
+        # repository directory is mounted at the same path.
+        with tempfile.TemporaryDirectory() as root:
+            models, start = self.fake_node(Path(root))
+            args = []
+            for flag, repo in (('--checkpoint', 'nvidia--GLM-5.3-Flash-FP4-Local'),
+                               ('--drafter', 'incoai--GLM-5.3-Flash-DFlash2')):
+                repo_dir = models/f'models--{repo}'
+                (repo_dir/'blobs').mkdir(parents=True)
+                (repo_dir/'blobs/abc').write_text('{}')
+                (repo_dir/'snapshots/0123').mkdir(parents=True)
+                (repo_dir/'snapshots/0123/config.json').symlink_to('../../blobs/abc')
+                args += [flag, f'models--{repo}/snapshots/0123']
+            run, docker_run = start('0', *args)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            for repo, var in (('nvidia--GLM-5.3-Flash-FP4-Local', 'MODEL_PATH'),
+                              ('incoai--GLM-5.3-Flash-DFlash2', 'DRAFTER_PATH')):
+                repo_dir = (models/f'models--{repo}').resolve()
+                self.assertIn(f'--mount type=bind,src={repo_dir},dst={repo_dir},readonly ', docker_run[0])
+                self.assertIn(f'-e {var}={repo_dir}/snapshots/0123 ', docker_run[0])
+            for bad in ('models--x/../../etc', 'models--x//snapshots', 'models--x/snapshots/'):
+                run, docker_run = start('0', '--drafter', bad)
+                with self.subTest(drafter=bad):
+                    self.assertNotEqual(run.returncode, 0)
+                    self.assertEqual(docker_run, [])
+
     def test_start_node_passes_validated_mode_on_both_ranks(self):
         with tempfile.TemporaryDirectory() as root:
             _, start = self.fake_node(Path(root))

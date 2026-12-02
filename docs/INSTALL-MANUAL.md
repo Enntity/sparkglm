@@ -57,6 +57,18 @@ hf download incoai/GLM-5.3-Flash-DFlash2 --revision 6cc6c481eee930a5139619ed919f
 Instead of downloading on every node, copy both directories to the other
 Sparks with `rsync -a` over the fabric.
 
+Checkpoints already in a Hugging Face cache need no second copy: pass the cache
+as `--model-root` and each snapshot to `start-node.sh` below, as `./start.sh`
+does. The launcher mounts each `models--OWNER--NAME` directory whole, so the
+snapshot's links into its `blobs/` resolve inside the container:
+
+```sh
+export MODEL_ROOT=$HOME/.cache/huggingface/hub
+# add to the start-node.sh commands below:
+#   --checkpoint models--nvidia--GLM-5.3-Flash-FP4-Local/snapshots/76348ddb2be2e35e39ecfc00e75dc07703f4f3d5
+#   --drafter models--incoai--GLM-5.3-Flash-DFlash2/snapshots/6cc6c481eee930a5139619ed919f78726371adbc
+```
+
 FP4-Local needs no on-disk overlay. Strict preserves its weight formats;
 Spark makes its selected conversions in memory when loading.
 

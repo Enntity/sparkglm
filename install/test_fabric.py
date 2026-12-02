@@ -4,6 +4,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -161,10 +162,16 @@ class CheckpointOverride(unittest.TestCase):
             (root/'install/convert.sh').write_text('#!/bin/bash\necho "convert $*" >> "$DOCKER_CALLS"\n'
                                                    'mkdir -p "$1/atlas-overlay" && touch "$1/atlas-overlay/sparkglm-verified.json"\n')
             (root/'.env').write_text(env_text)
+            # A Hugging Face cache holding every pinned snapshot and the .env override.
             models = root/'models'
-            for name in (repo.replace('/', '--'), 'incoai--GLM-5.3-Flash-DFlash2'):
-                (models/name).mkdir(parents=True)
-                (models/name/'config.json').write_text('{}')
+            pins = re.findall(r'([\w.-]+/[\w.-]+)@([0-9a-f]{40})', text)
+            override = dict(re.findall(r'^CHECKPOINT_(REPO|REVISION)=(\S+)$', env_text, re.M))
+            if len(override) == 2:
+                pins.append((override['REPO'], override['REVISION']))
+            for name, revision in pins:
+                snapshot = models/f"models--{name.replace('/', '--')}"/'snapshots'/revision
+                snapshot.mkdir(parents=True, exist_ok=True)
+                (snapshot/'config.json').write_text('{}')
             # Each host's port inventory, keyed by its ssh destination; 'peer' answers the rest.
             inventories = inventories or {'here': 'left nic0 192.0.2.1/24', 'peer': 'right nic1 192.0.2.2/24'}
             (root/'inventory').mkdir()
@@ -229,7 +236,8 @@ class CheckpointOverride(unittest.TestCase):
         self.assertEqual(len(calls), 2)
         for rank, call in zip(('1', '0'), calls):
             self.assertIn(f'NODE_RANK={rank}', call)
-            self.assertRegex(call, r'MODEL_PATH=\S*/models/nvidia--GLM-5\.3-Flash-FP4-Local ')
+            self.assertRegex(call, r'MODEL_PATH=\S*/models/models--nvidia--GLM-5\.3-Flash-FP4-Local/snapshots/[0-9a-f]{40} ')
+            self.assertRegex(call, r'DRAFTER_PATH=\S*/models/models--incoai--GLM-5\.3-Flash-DFlash2/snapshots/[0-9a-f]{40} ')
             self.assertNotIn('atlas-overlay', call)
 
     def test_env_can_serve_the_nvfp4_checkpoint_through_its_overlay(self):

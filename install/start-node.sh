@@ -13,19 +13,23 @@ usage: start-node.sh --rank 0-3 --leader-address IP --model-root DIR --image TAG
                      [--world-size 2|4 [--topology chain|ring] [--left-hca DEVICE[,...]] [--right-hca DEVICE[,...]]]
                      [--mode spark|strict] [--strict-mtp] [--profile 4x1m|4x512k|8x128k|4x1m-tp4|FILE] [--gpu-memory-utilization 0.80-0.95 (0.60- on four Sparks)]
                      [--prefix-cache-dir DIR [--prefix-cache-gb 16-100]]
-                     [--display-carveout] [--kv-shard] [--no-fabric-siblings] [--checkpoint NAME]
+                     [--display-carveout] [--kv-shard] [--no-fabric-siblings] [--checkpoint DIR] [--drafter DIR]
                      [--tool-guard on|off|stream] [--tool-guard-allow-hosts HOST,...]
                      [--tool-guard-deny-hosts HOST,...] [--tool-guard-max-bytes BYTES]
                      [--thinking-off low|reference]
                      [--cuda-cache DIR] [--name NAME]
 
   --leader-address   rank 0's IPv4 address on the direct Spark-to-Spark fabric
-  --model-root       directory holding the checkpoint and
-                     incoai--GLM-5.3-Flash-DFlash2
+  --model-root       directory holding the checkpoint and the drafter: a plain
+                     model directory, or a Hugging Face hub cache
   --checkpoint       the checkpoint's directory under --model-root (default:
                      the pinned nvidia--GLM-5.3-Flash-FP4-Local, served as
-                     published); nvidia--GLM-5.3-Flash-NVFP4 is served through
-                     the atlas-overlay convert.sh writes beside it
+                     published), or a cache snapshot such as
+                     models--OWNER--NAME/snapshots/COMMIT; the NVFP4 release
+                     (nvidia--GLM-5.3-Flash-NVFP4 or its snapshot) is served
+                     through the atlas-overlay convert.sh writes beside it
+  --drafter          the drafter's directory under --model-root, in the same
+                     forms (default: incoai--GLM-5.3-Flash-DFlash2)
   --image            the image tag, install/build.sh --tag
   --fabric-interface the fabric's network interface on THIS node (default: the
                      interface of the first --fabric-hca; otherwise required)
@@ -78,6 +82,7 @@ strict_mtp=0
 guard=on guard_allow="" guard_deny="" guard_max=1048576
 thinking_off=""
 checkpoint_name=nvidia--GLM-5.3-Flash-FP4-Local
+drafter_name=incoai--GLM-5.3-Flash-DFlash2
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --rank) rank=$2; shift 2 ;;
@@ -92,6 +97,7 @@ while [[ $# -gt 0 ]]; do
     --image) image=$2; shift 2 ;;
     --cuda-cache) cache=$2; shift 2 ;;
     --checkpoint) checkpoint_name=$2; shift 2 ;;
+    --drafter) drafter_name=$2; shift 2 ;;
     --name) name=$2; shift 2 ;;
     --profile) profile=$2; profile_given=1; shift 2 ;;
     --mode) mode=$2; mode_given=1; shift 2 ;;
@@ -174,18 +180,27 @@ else
   [[ $iface =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$ && -e $sysfs/${hca%%,*}/device/net/$iface ]] ||
     { echo "--fabric-interface must belong to the first --fabric-hca device" >&2; exit 2; }
 fi
-[[ $checkpoint_name =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$ ]] ||
-  { echo "--checkpoint must be one directory name under --model-root" >&2; exit 2; }
+dir_name='[a-zA-Z0-9_][a-zA-Z0-9_.-]*'
+for arg in checkpoint drafter; do
+  value=${arg}_name
+  [[ ${!value} =~ ^$dir_name(/$dir_name)*$ ]] ||
+    { echo "--$arg must be a directory under --model-root" >&2; exit 2; }
+done
 model_root=$(realpath "$model_root")
 checkpoint="$model_root/$checkpoint_name"
-drafter="$model_root/incoai--GLM-5.3-Flash-DFlash2"
+drafter="$model_root/$drafter_name"
 model=$checkpoint
-model_mounts=(--mount "type=bind,src=$checkpoint,dst=$checkpoint,readonly")
+# Mount each top-level directory, so a cache snapshot's links into its
+# repository's blobs/ resolve inside the container at the same paths.
+model_mounts=(--mount "type=bind,src=$model_root/${checkpoint_name%%/*},dst=$model_root/${checkpoint_name%%/*},readonly")
+[[ ${drafter_name%%/*} == "${checkpoint_name%%/*}" ]] ||
+  model_mounts+=(--mount "type=bind,src=$model_root/${drafter_name%%/*},dst=$model_root/${drafter_name%%/*},readonly")
 required=("$checkpoint/config.json" "$drafter/config.json")
 # NVIDIA's NVFP4 release ships its MTP layer in BF16; Atlas serves it through
 # the overlay convert.sh writes. The overlay links into the original
 # checkpoint, so both are mounted at the same absolute paths.
-if [[ $checkpoint_name == nvidia--GLM-5.3-Flash-NVFP4 ]]; then
+top=${checkpoint_name%%/*}
+if [[ ${top#models--} == nvidia--GLM-5.3-Flash-NVFP4 ]]; then
   model="$model_root/atlas-overlay"
   model_mounts+=(--mount "type=bind,src=$model,dst=$model,readonly")
   required+=("$model/sparkglm-verified.json")
@@ -238,7 +253,6 @@ docker run -d --name "$name" --restart no --network host --ipc host \
   --cap-add IPC_LOCK --cap-add SYS_NICE --ulimit memlock=-1:-1 \
   --security-opt no-new-privileges=true --stop-timeout 60 \
   "${model_mounts[@]}" \
-  --mount "type=bind,src=$drafter,dst=$drafter,readonly" \
   --mount "type=bind,src=$cache,dst=/atlas-cuda-cache" ${profile_mount[@]+"${profile_mount[@]}"} ${pc_args[@]+"${pc_args[@]}"} \
   ${carveout_args[@]+"${carveout_args[@]}"} \
   -e NODE_RANK="$rank" -e MASTER_ADDR="$leader" -e MASTER_PORT=29510 \

@@ -25,7 +25,8 @@ case ${#workers[@]} in
   3) world=4 tp_profile=4x1m-tp4 ;;
   *) echo "WORKER names the other Spark, or the other three of four" >&2; exit 2 ;;
 esac
-MODEL_ROOT=${MODEL_ROOT:-$HOME/models/sparkglm}
+# The Hugging Face hub cache that holds the pinned snapshots (the same path on every Spark).
+MODEL_ROOT=${MODEL_ROOT:-${HF_HUB_CACHE:-${HF_HOME:-$HOME/.cache/huggingface}/hub}}
 PROFILE=${PROFILE:-$tp_profile}
 MODE=${MODE:-spark}
 while [[ ${1:-} == --mode || ${1:-} == --model ]]; do
@@ -86,6 +87,7 @@ pick_ring() {
   done <<< "$plan"
 }
 
+
 # Sustained full GPU load can power an uncapped Spark off, with no log.
 clock_cap() {
   local max=${GPU_CLOCK_MAX_MHZ:-2200}
@@ -125,13 +127,17 @@ build() {
   done
 }
 
-hf_download() {  # repo revision dir; uses a throwaway container when hf is not installed
+# A pinned owner/name@commit's snapshot directory, relative to MODEL_ROOT.
+snapshot() { local repo=${1%@*}; echo "models--${repo/\//--}/snapshots/${1#*@}"; }
+
+hf_download() {  # repo revision, into the cache; uses a throwaway container when hf is not installed
   if command -v hf >/dev/null; then
-    hf download "$1" --revision "$2" --local-dir "$3"
+    HF_HUB_CACHE=$MODEL_ROOT hf download "$1" --revision "$2"
   else
-    docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e HF_TOKEN -v "$MODEL_ROOT:$MODEL_ROOT" \
-      python:3.12-slim sh -c 'pip install -q --disable-pip-version-check --target /tmp/hf huggingface_hub &&
-        PYTHONPATH=/tmp/hf /tmp/hf/bin/hf download "$0" --revision "$1" --local-dir "$2"' "$1" "$2" "$3"
+    docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e HF_TOKEN -e HF_HUB_CACHE="$MODEL_ROOT" \
+      -v "$MODEL_ROOT:$MODEL_ROOT" python:3.12-slim sh -c \
+      'pip install -q --disable-pip-version-check --target /tmp/hf huggingface_hub &&
+        PYTHONPATH=/tmp/hf /tmp/hf/bin/hf download "$0" --revision "$1"' "$1" "$2"
   fi
 }
 
@@ -144,16 +150,17 @@ copy_to() {  # worker, directory name under MODEL_ROOT
   rsync -a --exclude "*.incomplete" "$MODEL_ROOT/$2" "$1:$MODEL_ROOT/"
 }
 
-# Download each pinned checkpoint once, then mirror it to the workers. The
-# marker is written only after every copy is complete.
+# Download each pinned checkpoint into the cache once (a snapshot already there
+# is reused), then mirror its cache directory to the workers. The marker is
+# written only after every copy is complete.
 download() {
   local spec repo revision dir host
   for spec in "$CHECKPOINT" "$DRAFTER"; do
     repo=${spec%@*} revision=${spec#*@}
-    dir="$MODEL_ROOT/${repo/\//--}"
+    dir="$MODEL_ROOT/models--${repo/\//--}"
     [[ $(cat "$dir/.sparkglm-revision" 2>/dev/null) == "$revision" ]] && continue
     say "download $repo @ $revision"
-    hf_download "$repo" "$revision" "$dir"
+    hf_download "$repo" "$revision"
     for host in "${workers[@]}"; do say "copy $repo to $host:$MODEL_ROOT"; copy_to "$host" "${dir##*/}"; done
     echo "$revision" > "$dir/.sparkglm-revision"
   done
@@ -163,8 +170,9 @@ download() {
 # MTP layer quantized and is served as published.
 convert() {
   [[ ${CHECKPOINT%@*} == nvidia/GLM-5.3-Flash-NVFP4 ]] || { say "no overlay: ${CHECKPOINT%@*} is served as published"; return; }
-  say "overlay on this node"; install/convert.sh "$MODEL_ROOT" "$IMAGE"
-  for host in "${workers[@]}"; do say "overlay on $host"; script_on "$host" install/convert.sh "$MODEL_ROOT" "$IMAGE"; done
+  local src; src=$(snapshot "$CHECKPOINT")
+  say "overlay on this node"; install/convert.sh "$MODEL_ROOT" "$IMAGE" "$src"
+  for host in "${workers[@]}"; do say "overlay on $host"; script_on "$host" install/convert.sh "$MODEL_ROOT" "$IMAGE" "$src"; done
 }
 
 stop() {
@@ -179,8 +187,8 @@ worker_state() { on "$1" docker ps -a --filter "name=$NAME" --format "'{{.State}
 worker_logs() { on "$1" "docker logs ${*:2} \$(docker ps -aq --filter name=$NAME | head -1)"; }
 
 serve() {
-  local common repo=${CHECKPOINT%@*}
-  common=(--model-root "$MODEL_ROOT" --checkpoint "${repo/\//--}" --image "$IMAGE"
+  local common
+  common=(--model-root "$MODEL_ROOT" --checkpoint "$(snapshot "$CHECKPOINT")" --drafter "$(snapshot "$DRAFTER")" --image "$IMAGE"
           --profile "$PROFILE" --mode "$MODE"
           --tool-guard "${TOOL_GUARD:-on}" --tool-guard-max-bytes "${TOOL_GUARD_MAX_BYTES:-1048576}"
           --tool-guard-allow-hosts "${TOOL_GUARD_ALLOW_HOSTS:-}" --tool-guard-deny-hosts "${TOOL_GUARD_DENY_HOSTS:-}"
@@ -263,6 +271,7 @@ case ${1:-up} in
     echo "image  $IMAGE"
     echo "rank 0 $(state)"
     curl -sf "$API/health" >/dev/null && echo "health ok ($API)" || echo 'health: not serving' ;;
+
   logs) if [[ ${2:-} == worker ]]; then worker_logs "${3:-${workers[0]}}" -f --tail 100; else docker logs -f --tail 100 "${NAME}0"; fi ;;
   *) sed -n '5,16p' "$0" >&2; exit 2 ;;
 esac
