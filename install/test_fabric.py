@@ -192,6 +192,11 @@ class CheckpointOverride(unittest.TestCase):
                 'docker': '#!/bin/bash\nprintf "%s\\n" "$*" >> "$DOCKER_CALLS"\n',
                 # Every socket address answers but those .env lists in UNREACHABLE.
                 'ping': '#!/bin/bash\n[[ " ${UNREACHABLE:-} " != *" ${*: -1} "* ]]\n',
+                # Never this machine's routing table: only those .env lists in ROUTED exist, and adds succeed.
+                'sudo': '#!/bin/bash\n[[ $1 == -n ]] && shift\nexec "$@"\n',
+                'ip': '#!/bin/bash\nif [[ "$*" == "-4 route show "* ]]; then '
+                      '[[ " ${ROUTED:-} " != *" ${4%/32} "* ]] || echo "$4 via test"; '
+                      'elif [[ $1 != route || $2 != add ]]; then exit 1; fi\n',
                 'curl': '#!/bin/sh\nprintf \'%s\\n\' \"$SMOKE_RESPONSE\"\n'}
             for name, body in scripts.items():
                 path = bindir/name; path.write_text(body); path.chmod(0o755)
@@ -267,6 +272,24 @@ class CheckpointOverride(unittest.TestCase):
         self.assertIn('rank 1 on d', result.stdout)
         self.assertIn('rank 2 on c', result.stdout)
         self.assertIn('sockets: every rank reaches', result.stdout)
+
+    def test_missing_host_routes_are_added_and_present_ones_kept(self):
+        ring = dict(zip(('here', 'b', 'c', 'd'), RING))
+        result, calls, _ = self.run_start('WORKER="d b c"\n', 'nvidia/GLM-5.3-Flash-FP4-Local', inventories=ring)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        added = [l for l in result.stdout.splitlines() if l.strip().startswith('added ')]
+        self.assertEqual(len(added), 8)  # two far addresses on each of four hosts
+        self.assertIn('added 10.100.195.2/32 via 10.100.193.1 dev enP2p1s0f0np0 src 10.100.197.1 on here',
+                      result.stdout)
+        result, _, _ = self.run_start('WORKER="d b c"\nROUTED="10.100.195.1 10.100.195.2"\n',
+                                      'nvidia/GLM-5.3-Flash-FP4-Local', inventories=ring)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn('added 10.100.195.', result.stdout)
+        self.assertEqual(result.stdout.count('added 10.100.197.'), 4)
+        result, _, _ = self.run_start('WORKER="d b c"\nFABRIC_ROUTES=0\n',
+                                      'nvidia/GLM-5.3-Flash-FP4-Local', inventories=ring)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn('added ', result.stdout)
 
     def test_unreachable_socket_address_stops_before_any_rank_starts(self):
         ring = dict(zip(('here', 'b', 'c', 'd'), RING))
