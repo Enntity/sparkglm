@@ -190,6 +190,8 @@ class CheckpointOverride(unittest.TestCase):
                 'ssh': '#!/bin/bash\nhost=$3; shift 3\nif [[ "$*" == "bash -s" ]]; then cat >/dev/null; '
                        'cat "$INVENTORY/$host" 2>/dev/null || cat "$INVENTORY/peer"; else bash -c "$*"; fi\n',
                 'docker': '#!/bin/bash\nprintf "%s\\n" "$*" >> "$DOCKER_CALLS"\n',
+                # Every socket address answers but those .env lists in UNREACHABLE.
+                'ping': '#!/bin/bash\n[[ " ${UNREACHABLE:-} " != *" ${*: -1} "* ]]\n',
                 'curl': '#!/bin/sh\nprintf \'%s\\n\' \"$SMOKE_RESPONSE\"\n'}
             for name, body in scripts.items():
                 path = bindir/name; path.write_text(body); path.chmod(0o755)
@@ -264,6 +266,18 @@ class CheckpointOverride(unittest.TestCase):
                 self.assertIn(want, call)
         self.assertIn('rank 1 on d', result.stdout)
         self.assertIn('rank 2 on c', result.stdout)
+        self.assertIn('sockets: every rank reaches', result.stdout)
+
+    def test_unreachable_socket_address_stops_before_any_rank_starts(self):
+        ring = dict(zip(('here', 'b', 'c', 'd'), RING))
+        result, calls, _ = self.run_start('WORKER="d b c"\nUNREACHABLE=10.100.197.1\n',
+                                          'nvidia/GLM-5.3-Flash-FP4-Local', inventories=ring)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(calls, [])
+        for rank in ('1', '2', '3'):
+            self.assertIn(f'rank {rank} (', result.stderr)
+        self.assertIn('cannot reach 10.100.197.1', result.stderr)
+        self.assertIn('add host routes', result.stderr)
 
     def test_half_an_override_is_refused(self):
         for env in ('WORKER=w\nCHECKPOINT_REPO=nvidia/GLM-5.3-Flash-NVFP4\n',

@@ -83,10 +83,38 @@ pick_ring() {
   for host in "${workers[@]}"; do inventories+=("$(on "$host" "bash -s" < install/fabric-ports.sh)"); done
   plan=$(python3 fabric.py topology "$here" "${inventories[@]}") || return 2
   while read -r rank host kind iface _ left right; do
-    say "rank $rank on $( ((host)) && echo "${workers[host - 1]}" || echo here): $kind, $iface, left $left, right $right"
+    say "rank $rank on $(host_name "$host"): $kind, $iface, left $left, right $right"
   done <<< "$plan"
+  check_sockets "$here" "${inventories[@]}"
 }
 
+host_name() { if (($1)); then echo "${workers[$1 - 1]}"; else echo here; fi; }
+
+# NCCL's startup sockets join every rank's interface address to every other's.
+# Across point-to-point links that takes host routes and forwarding, which the
+# launcher does not set up; without them the far ranks retry for hours.
+check_sockets() {  # each host's port inventory, this host first
+  local inventories=("$@") hosts=() addrs=() rank host iface rest src dst others unreachable failed=0
+  while read -r rank host _ iface rest; do
+    hosts[rank]=$host
+    addrs[rank]=$(awk -v i="$iface" '$2 == i {sub(/\/.*/, "", $3); print $3; exit}' <<< "${inventories[host]}")
+  done <<< "$plan"
+  for src in 0 1 2 3; do
+    others=()
+    for dst in 0 1 2 3; do ((dst == src)) || others+=("${addrs[dst]}"); done
+    unreachable=$(run_at "${hosts[src]}" "for a in ${others[*]}; do ping -c1 -W2 -I ${addrs[src]} \$a >/dev/null 2>&1 || echo \$a; done")
+    for dst in $unreachable; do
+      echo "rank $src ($(host_name "${hosts[src]}"), ${addrs[src]}) cannot reach $dst" >&2
+      failed=1
+    done
+  done
+  if ((failed)); then
+    echo "Every rank must reach the others' socket addresses: add host routes and allow forwarding between the fabric subnets (docs/INSTALL-MANUAL.md#four-spark-chain-or-ring)." >&2
+    return 2
+  fi
+  say "sockets: every rank reaches ${addrs[*]}"
+}
+run_at() { if (($1)); then on "${workers[$1 - 1]}" "$2"; else bash -c "$2"; fi; }
 
 # Sustained full GPU load can power an uncapped Spark off, with no log.
 clock_cap() {

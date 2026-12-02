@@ -176,6 +176,14 @@ matching peer order on each edge, including both rails of the ring's closing
 differ between nodes; choose them from the actual wiring and RoCE addresses.
 The launcher does not configure cables, addresses or host routes.
 
+NCCL's startup sockets connect every rank to every other, so each rank's
+`--fabric-interface` address must reach the other three's. Where each cable is
+its own subnet, add host routes through a neighbour to the far ranks' addresses
+and allow forwarding between the fabric subnets: Docker sets the `FORWARD`
+policy to `DROP`, so add an accept rule to its `DOCKER-USER` chain. Before
+loading, `./start.sh` (and `./start.sh fabric`) pings every pair and stops on
+the first unreachable one instead of leaving the far ranks retrying.
+
 For example, on each ring node, after assigning its local values:
 
 ```sh
