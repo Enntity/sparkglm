@@ -51,7 +51,14 @@ if [[ -n ${CHECKPOINT_REPO:-} || -n ${CHECKPOINT_REVISION:-} ]]; then
   CHECKPOINT=$CHECKPOINT_REPO@$CHECKPOINT_REVISION
 fi
 DRAFTER=incoai/GLM-5.3-Flash-DFlash2@6cc6c481eee930a5139619ed919f78726371adbc
-API=http://127.0.0.1:8893
+# A supervisor (such as Irori's capture proxy) may pick rank 0's loopback API
+# port per start in $PORT; served through a bind-mounted serve.py, no rebuild.
+ENGINE_PORT=${PORT:-8893}
+[[ $ENGINE_PORT =~ ^[0-9]{1,5}$ ]] && ((ENGINE_PORT >= 1024 && ENGINE_PORT <= 65535)) ||
+  { echo "PORT must be a TCP port from 1024 to 65535" >&2; exit 2; }
+rank0_port=()
+[[ -z ${PORT:-} ]] || rank0_port=(--api-port "$PORT" --serve-py "$PWD/install/serve.py")
+API=http://127.0.0.1:$ENGINE_PORT
 NAME=atlas-sparkglm-rank
 # The engine serves rank 0's loopback only. API_BIND (such as 0.0.0.0) also
 # exposes it on API_PORT through a forwarder; the API has no authentication.
@@ -60,8 +67,8 @@ PROXY_IMAGE=alpine/socat@sha256:c95c67c1b4860a195bb2ea1351cb8388e1ec1bf4636633cc
 API_PORT=${API_PORT:-8083}
 if [[ -n ${API_BIND:-} ]]; then
   [[ $API_BIND =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || { echo "API_BIND must be an IPv4 address, such as 0.0.0.0" >&2; exit 2; }
-  [[ $API_PORT =~ ^[0-9]{1,5}$ ]] && ((API_PORT >= 1 && API_PORT <= 65535 && API_PORT != 8893)) ||
-    { echo "API_PORT must be a TCP port other than the engine's 8893" >&2; exit 2; }
+  [[ $API_PORT =~ ^[0-9]{1,5}$ ]] && ((API_PORT >= 1 && API_PORT <= 65535 && API_PORT != ENGINE_PORT)) ||
+    { echo "API_PORT must be a TCP port other than the engine's $ENGINE_PORT" >&2; exit 2; }
 fi
 
 say() { printf '\033[1m== %s\033[0m\n' "$*"; }
@@ -229,7 +236,7 @@ proxy() {
   local url=http://${API_BIND/#0.0.0.0/127.0.0.1}:$API_PORT
   docker run -d --name "$PROXY" --restart no --network host --read-only --cap-drop ALL \
     --security-opt no-new-privileges=true "$PROXY_IMAGE" \
-    "TCP-LISTEN:$API_PORT,bind=$API_BIND,fork,reuseaddr" TCP:127.0.0.1:8893 >/dev/null
+    "TCP-LISTEN:$API_PORT,bind=$API_BIND,fork,reuseaddr" TCP:127.0.0.1:$ENGINE_PORT >/dev/null
   curl -sf --retry 5 --retry-connrefused --retry-delay 1 "$url/health" >/dev/null ||
     { docker logs "$PROXY" 2>&1 | tail -5; echo "the forwarder on $API_BIND:$API_PORT did not answer" >&2; exit 1; }
   say "forwarding $API_BIND:$API_PORT to $API (no authentication)"
@@ -272,12 +279,12 @@ serve() {
       [[ $left == - ]] || args+=(--left-hca "$left")
       [[ $right == - ]] || args+=(--right-hca "$right")
       if ((host)); then script_on "${workers[host - 1]}" install/start-node.sh "${args[@]}"
-      else install/start-node.sh "${args[@]}"; fi
+      else install/start-node.sh "${args[@]}" ${rank0_port[@]+"${rank0_port[@]}"}; fi
     done < <(sort -rn <<< "$plan")
   else
     say "start rank 1 on ${workers[0]}, then rank 0 here (leader $ip0, profile $PROFILE, mode $MODE)"
     script_on "${workers[0]}" install/start-node.sh --rank 1 --leader-address "$ip0" --fabric-hca "$hca1" --fabric-interface "$iface1" --no-fabric-siblings "${common[@]}"
-    install/start-node.sh --rank 0 --leader-address "$ip0" --fabric-hca "$hca0" --fabric-interface "$iface0" --no-fabric-siblings "${common[@]}"
+    install/start-node.sh --rank 0 --leader-address "$ip0" --fabric-hca "$hca0" --fabric-interface "$iface0" --no-fabric-siblings "${common[@]}" ${rank0_port[@]+"${rank0_port[@]}"}
   fi
   say "loading (about 2.5 minutes)"
   for ((i = 0; i < 120; i++)); do

@@ -17,7 +17,7 @@ usage: start-node.sh --rank 0-3 --leader-address IP --model-root DIR --image TAG
                      [--tool-guard on|off|stream] [--tool-guard-allow-hosts HOST,...]
                      [--tool-guard-deny-hosts HOST,...] [--tool-guard-max-bytes BYTES]
                      [--thinking-off low|reference]
-                     [--cuda-cache DIR] [--name NAME]
+                     [--cuda-cache DIR] [--name NAME] [--api-port PORT --serve-py FILE]
 
   --leader-address   rank 0's IPv4 address on the direct Spark-to-Spark fabric
   --model-root       directory holding the checkpoint and the drafter: a plain
@@ -69,6 +69,10 @@ usage: start-node.sh --rank 0-3 --leader-address IP --model-root DIR --image TAG
                      as the reference server does (reference); default: low in
                      spark mode, reference in strict mode
   --cuda-cache       persistent CUDA JIT cache (default: ~/.cache/atlas-cuda)
+  --api-port         rank 0 only: serve the API on 127.0.0.1:PORT instead of
+                     8893 (a supervisor such as Irori picks it per start)
+  --serve-py         with --api-port: bind-mount this serve.py over the image's;
+                     its release.json must match the image's (no rebuild)
 EOF
   exit 2
 }
@@ -81,6 +85,7 @@ profile_given=0
 strict_mtp=0
 guard=on guard_allow="" guard_deny="" guard_max=1048576
 thinking_off=""
+api_port="" serve_py=""
 checkpoint_name=nvidia--GLM-5.3-Flash-FP4-Local
 drafter_name=incoai--GLM-5.3-Flash-DFlash2
 while [[ $# -gt 0 ]]; do
@@ -113,6 +118,8 @@ while [[ $# -gt 0 ]]; do
     --tool-guard-deny-hosts) guard_deny=$2; shift 2 ;;
     --tool-guard-max-bytes) guard_max=$2; shift 2 ;;
     --thinking-off) thinking_off=$2; shift 2 ;;
+    --api-port) api_port=$2; shift 2 ;;
+    --serve-py) serve_py=$2; shift 2 ;;
     *) usage ;;
   esac
 done
@@ -120,6 +127,19 @@ done
   [[ -n $leader && -n $model_root && -n $image ]] || usage
 if [[ $mode_given == 0 ]]; then mode=spark; fi
 [[ $mode == spark || $mode == strict ]] || { echo "--mode must be spark or strict" >&2; exit 2; }
+serve_args=()
+if [[ -n $api_port || -n $serve_py ]]; then
+  [[ -n $api_port && -n $serve_py && $rank == 0 ]] ||
+    { echo "--api-port and --serve-py go together, on rank 0 only" >&2; exit 2; }
+  [[ $api_port =~ ^[0-9]{1,5}$ ]] && ((api_port >= 1024 && api_port <= 65535)) ||
+    { echo "--api-port must be a TCP port from 1024 to 65535" >&2; exit 2; }
+  serve_py=$(realpath "$serve_py")
+  [[ -f $serve_py && -f ${serve_py%/*}/release.json ]] || { echo "--serve-py needs serve.py with release.json beside it" >&2; exit 2; }
+  # The mounted serve.py must come from the checkout that built this image.
+  docker run --rm --network none --entrypoint cat "$image" /opt/atlas/release.json | cmp -s - "${serve_py%/*}/release.json" ||
+    { echo "--serve-py: ${serve_py%/*}/release.json differs from the image's; check out the matching version" >&2; exit 2; }
+  serve_args=(--mount "type=bind,src=$serve_py,dst=/opt/atlas/serve.py,readonly" -e SPARKGLM_API_PORT="$api_port")
+fi
 [[ $strict_mtp == 0 || $mode == strict ]] || { echo "--strict-mtp requires --mode strict" >&2; exit 2; }
 [[ $guard == on || $guard == off || $guard == stream ]] || { echo "--tool-guard must be on, off or stream" >&2; exit 2; }
 [[ $guard_max =~ ^[1-9][0-9]{0,7}$ && $guard_max -le 67108864 ]] || { echo "invalid --tool-guard-max-bytes" >&2; exit 2; }
@@ -254,7 +274,7 @@ docker run -d --name "$name" --restart no --network host --ipc host \
   --security-opt no-new-privileges=true --stop-timeout 60 \
   "${model_mounts[@]}" \
   --mount "type=bind,src=$cache,dst=/atlas-cuda-cache" ${profile_mount[@]+"${profile_mount[@]}"} ${pc_args[@]+"${pc_args[@]}"} \
-  ${carveout_args[@]+"${carveout_args[@]}"} \
+  ${carveout_args[@]+"${carveout_args[@]}"} ${serve_args[@]+"${serve_args[@]}"} \
   -e NODE_RANK="$rank" -e MASTER_ADDR="$leader" -e MASTER_PORT=29510 \
   -e FABRIC_INTERFACE="$iface" -e FABRIC_HCA="$hca" -e FABRIC_SIBLINGS="$siblings" -e SPARKGLM_KV_SHARD="$kvshard" \
   -e FABRIC_LEFT_HCA="$left_hca" -e FABRIC_RIGHT_HCA="$right_hca" -e SPARKGLM_TOPOLOGY="$topology" \

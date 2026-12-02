@@ -51,6 +51,18 @@ class LaunchContract(unittest.TestCase):
                 self.assertEqual(actual['ATLAS_GLM_FP4L_NATIVE'], '1')
                 self.assertEqual(actual['ATLAS_GLM_FP4L_INPUT_SCALES'], '1')
 
+    def test_api_port_override_for_rank_zero_only(self):
+        argv, _ = serve.launch(dict(self.environment, NODE_RANK='0', SPARKGLM_API_PORT='41234'), self.profile)
+        self.assertIn('--port=41234', argv)
+        self.assertIn('--bind=127.0.0.1', argv)
+        argv, _ = serve.launch(dict(self.environment, NODE_RANK='0', SPARKGLM_API_PORT=''), self.profile)
+        self.assertIn('--port=8893', argv)
+        with self.assertRaisesRegex(ValueError, 'rank 0 only'):
+            serve.launch(dict(self.environment, NODE_RANK='1', SPARKGLM_API_PORT='41234'), self.profile)
+        for value in ('80', '70000', '8893x', '-1'):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, 'SPARKGLM_API_PORT'):
+                serve.launch(dict(self.environment, NODE_RANK='0', SPARKGLM_API_PORT=value), self.profile)
+
     def test_two_rank_contract_and_private_ports(self):
         for rank in ('0', '1'):
             argv, env = serve.launch(dict(self.environment, NODE_RANK=rank), self.profile)
