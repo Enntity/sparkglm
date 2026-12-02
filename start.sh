@@ -53,6 +53,16 @@ fi
 DRAFTER=incoai/GLM-5.3-Flash-DFlash2@6cc6c481eee930a5139619ed919f78726371adbc
 API=http://127.0.0.1:8893
 NAME=atlas-sparkglm-rank
+# The engine serves rank 0's loopback only. API_BIND (such as 0.0.0.0) also
+# exposes it on API_PORT through a forwarder; the API has no authentication.
+PROXY=atlas-sparkglm-api
+PROXY_IMAGE=alpine/socat@sha256:c95c67c1b4860a195bb2ea1351cb8388e1ec1bf4636633ccac7e0d19661ed5fe
+API_PORT=${API_PORT:-8083}
+if [[ -n ${API_BIND:-} ]]; then
+  [[ $API_BIND =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || { echo "API_BIND must be an IPv4 address, such as 0.0.0.0" >&2; exit 2; }
+  [[ $API_PORT =~ ^[0-9]{1,5}$ ]] && ((API_PORT >= 1 && API_PORT <= 65535 && API_PORT != 8893)) ||
+    { echo "API_PORT must be a TCP port other than the engine's 8893" >&2; exit 2; }
+fi
 
 say() { printf '\033[1m== %s\033[0m\n' "$*"; }
 on() { ssh -o BatchMode=yes "$1" "${@:2}"; }
@@ -205,7 +215,7 @@ convert() {
 
 stop() {
   local host
-  docker rm -f "${NAME}0" >/dev/null 2>&1 || true
+  docker rm -f "$PROXY" "${NAME}0" >/dev/null 2>&1 || true
   for host in "${workers[@]}"; do on "$host" docker rm -f "${NAME}1" "${NAME}2" "${NAME}3" >/dev/null 2>&1 || true; done
 }
 
@@ -213,6 +223,17 @@ state() { docker inspect -f '{{.State.Status}}' "${NAME}0" 2>/dev/null || echo a
 # A worker holds one rank, whichever the cables gave it.
 worker_state() { on "$1" docker ps -a --filter "name=$NAME" --format "'{{.State}}'" 2>/dev/null | grep . || echo absent; }
 worker_logs() { on "$1" "docker logs ${*:2} \$(docker ps -aq --filter name=$NAME | head -1)"; }
+
+proxy() {
+  [[ -n ${API_BIND:-} ]] || return 0
+  local url=http://${API_BIND/#0.0.0.0/127.0.0.1}:$API_PORT
+  docker run -d --name "$PROXY" --restart no --network host --read-only --cap-drop ALL \
+    --security-opt no-new-privileges=true "$PROXY_IMAGE" \
+    "TCP-LISTEN:$API_PORT,bind=$API_BIND,fork,reuseaddr" TCP:127.0.0.1:8893 >/dev/null
+  curl -sf --retry 5 --retry-connrefused --retry-delay 1 "$url/health" >/dev/null ||
+    { docker logs "$PROXY" 2>&1 | tail -5; echo "the forwarder on $API_BIND:$API_PORT did not answer" >&2; exit 1; }
+  say "forwarding $API_BIND:$API_PORT to $API (no authentication)"
+}
 
 serve() {
   local common
@@ -265,6 +286,7 @@ serve() {
         "max_tokens": 1024, "temperature": 0, "top_p": 1, "reasoning_effort": "low",
         "messages": [{"role": "user", "content": "What is 17*23? Answer with the number."}]}' |
         python3 install/smoke.py
+      proxy
       say "ready: $API/v1 model glm-5.3-flash-atlas"
       return
     fi
@@ -298,8 +320,8 @@ case ${1:-up} in
     done
     echo "image  $IMAGE"
     echo "rank 0 $(state)"
-    curl -sf "$API/health" >/dev/null && echo "health ok ($API)" || echo 'health: not serving' ;;
-
+    curl -sf "$API/health" >/dev/null && echo "health ok ($API)" || echo 'health: not serving'
+    docker ps --filter "name=^$PROXY\$" --format 'forwarder {{.Status}}' ;;
   logs) if [[ ${2:-} == worker ]]; then worker_logs "${3:-${workers[0]}}" -f --tail 100; else docker logs -f --tail 100 "${NAME}0"; fi ;;
   *) sed -n '5,16p' "$0" >&2; exit 2 ;;
 esac

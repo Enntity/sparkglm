@@ -279,6 +279,25 @@ class CheckpointOverride(unittest.TestCase):
         self.assertIn('cannot reach 10.100.197.1', result.stderr)
         self.assertIn('add host routes', result.stderr)
 
+    def test_api_bind_forwards_once_ready_and_only_when_set(self):
+        result, calls, _ = self.run_start('WORKER=test-peer\nAPI_BIND=0.0.0.0\nAPI_PORT=8083\n',
+                                          'nvidia/GLM-5.3-Flash-FP4-Local')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(calls), 3)
+        self.assertIn('--name atlas-sparkglm-api', calls[-1])
+        self.assertIn('TCP-LISTEN:8083,bind=0.0.0.0,fork,reuseaddr TCP:127.0.0.1:8893', calls[-1])
+        self.assertIn('forwarding 0.0.0.0:8083', result.stdout)
+        result, calls, _ = self.run_start('WORKER=test-peer\n', 'nvidia/GLM-5.3-Flash-FP4-Local')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(any('atlas-sparkglm-api' in c for c in calls))
+
+    def test_invalid_api_bind_or_port_is_refused(self):
+        for env in ('API_BIND=all\n', 'API_BIND=0.0.0.0\nAPI_PORT=8893\n', 'API_BIND=0.0.0.0\nAPI_PORT=70000\n'):
+            with self.subTest(env=env):
+                result, calls, _ = self.run_start('WORKER=test-peer\n' + env, 'nvidia/GLM-5.3-Flash-FP4-Local')
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual(calls, [])
+
     def test_half_an_override_is_refused(self):
         for env in ('WORKER=w\nCHECKPOINT_REPO=nvidia/GLM-5.3-Flash-NVFP4\n',
                     'WORKER=w\nCHECKPOINT_REVISION=423acf37583782c51c142d145aef733d72943d93\n',

@@ -311,7 +311,9 @@ Other commands: `./start.sh clock-cap | stop | status | logs [worker [HOST]] | b
 
 The API listens on rank 0's loopback, `http://127.0.0.1:8893/v1`, model
 `glm-5.3-flash-atlas`, with no authentication. Put your own authenticated
-proxy in front of it before exposing it.
+proxy in front of it before exposing it. `API_BIND=0.0.0.0` in `.env` makes
+`./start.sh` forward `API_PORT` (default 8083) to it, unauthenticated, once it is
+ready. Prometheus metrics are at `/metrics`.
 
 ```sh
 curl -s http://127.0.0.1:8893/v1/chat/completions -H 'Content-Type: application/json' -d '{
