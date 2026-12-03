@@ -1,5 +1,6 @@
 # Results
 
+- [SparkModelBench v2 quality, recall & fidelity backfill, 2026-12-02](2026-12-02-sparkmodelbench-v2/RESULT.md): 12-task RigMark Quality (`11/12` SparkGLM & Mia `1104` vs `9/12` `gr8`), 24-query 2-hop needles (`24/24` all three), short + 32K prompt-logprob fidelity, and SparkIndex v2 (`75.7` / `65.0` / `56.6`).
 - [TP2 head-to-head: SparkGLM v0.3.7 vs KindlingAI gr8 v1.2.0 and MiaAI-Lab 1104 (TensorFold 1.3.0), 2026-12-01](2026-12-01-tp2-competitors/RESULT.md): matched five-lane SparkModelBench (`144d125`) comparison on the same idle pair of DGX Sparks.
 - [SparkModelBench v0.3.7 scorecard, 2026-12-01](sparkmodelbench-v0.3.7/CARD.md): release qualification scorecard for `v0.3.7` (`Enntity/atlas` `spark` @ `4d9cccfbb`) on two DGX Sparks.
 - [SparkModelBench v0.3.6 scorecard, 2026-11-26](sparkmodelbench-v0.3.6/CARD.md) covers RigMark generation, prefill, quality and staggered C4 on two DGX Sparks.
