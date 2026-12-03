@@ -88,7 +88,7 @@ prefix blocks from being rewritten during another request's prefill. See the
 
 ## SparkModelBench · v0.3.7 head-to-head on two Sparks
 
-Measured consecutively on the same idle pair of NVIDIA DGX Sparks (TP=2, dual-rail ConnectX-7 RoCE v2) on December 1–2, 2026 with [SparkModelBench v2](https://enntity.github.io/sparkmodelbench/) (serving lanes at `144d125` with shared trial salt `glm53-tp2-h2h-20261201`; 12-task quality, 2-hop needles, and prompt-logprob fidelity backfilled at `0272c09` / pinned at `9dc93e7`, RigMark protocol 1.3.0, RigMark Quality with [alexellis/rigmark-quality#8](https://github.com/alexellis/rigmark-quality/pull/8), low reasoning effort). Alex Ellis and OpenFaaS Ltd publish RigMark and RigMark Quality under the MIT license; Enntity adds staggered C4, 2-hop long-context needles, and prompt-logprob distribution fidelity. [Public Leaderboard](https://enntity.github.io/sparkmodelbench/) · [SparkModelBench](https://github.com/Enntity/sparkmodelbench) · [RigMark](https://github.com/alexellis/rigmark) · [RigMark Quality](https://github.com/alexellis/rigmark-quality)
+Measured consecutively on the same idle pair of NVIDIA DGX Sparks (TP=2, dual-rail ConnectX-7 RoCE v2) on December 1–2, 2026 with [SparkModelBench v2](https://enntity.github.io/sparkmodelbench/) (serving lanes at `144d125` with shared trial salt `glm53-tp2-h2h-20261201`; 12-task quality, 2-hop needles, and prompt-logprob fidelity backfilled at `0272c09` / pinned at `385992b`, RigMark protocol 1.3.0, RigMark Quality with [alexellis/rigmark-quality#8](https://github.com/alexellis/rigmark-quality/pull/8), low reasoning effort). Alex Ellis and OpenFaaS Ltd publish RigMark and RigMark Quality under the MIT license; Enntity adds staggered C4, 2-hop long-context needles, and prompt-logprob distribution fidelity. [Public Leaderboard](https://enntity.github.io/sparkmodelbench/) · [SparkModelBench](https://github.com/Enntity/sparkmodelbench) · [RigMark](https://github.com/alexellis/rigmark) · [RigMark Quality](https://github.com/alexellis/rigmark-quality)
 
 ![SparkGLM v0.3.7 head-to-head on 2 × DGX Spark](results/2026-12-01-tp2-competitors/headliner.png)
 
@@ -96,7 +96,7 @@ This compares full published stacks on identical hardware: SparkGLM serves NVIDI
 
 | Metric (medians, `n=5` decode / `n=3` prefill & concurrency / `n=1` quality) | **SparkGLM v0.3.7** | MiaAI-Lab `1104` (TF 1.3.0) | KindlingAI `gr8 v1.2.0` |
 |---|---:|---:|---:|
-| **SparkIndex v2 (0–100, 45% quality & fidelity / 55% serving)** | **75.7** | 65.0 | 56.6 |
+| **SparkIndex (0–100, 45% quality & fidelity / 55% serving)** | **96.6** | 79.7 | 76.2 |
 | **RigMark Quality · 12 tasks (300 s budget)** | **11/12** (431.1 s) | **11/12** (**311.1 s**) | 9/12\* (308.4 s) |
 | **2-hop Needles · 16K–128K (24 queries)** | **24/24** (**223.8 s**) | **24/24** (331.9 s) | **24/24** (290.9 s) |
 | **Distribution fidelity · short / 32K NLL (Δ vs ref)** | **1.5314 / 0.6996** (`0.000` / `0.000`) | **1.5240 / 0.6962** (`-0.007` / `-0.003`) | 1.5188 / *capped* (`-0.013` / —) |

@@ -7,7 +7,7 @@ Backfill of the three [SparkModelBench v2](https://enntity.github.io/sparkmodelb
 | Metric (`n=1` quality / 24 needles / 47 fidelity chunks) | **SparkGLM v0.3.7** | MiaAI-Lab `1104` (TF 1.3.0) | KindlingAI `gr8 v1.2.0` |
 |---|---:|---:|---:|
 | Weights / KV cache | NVIDIA NVFP4 (`FP4-Local`) · FP8 KV | EXL3 4-bpw · FP8 KV | `exlr8` ~3.49 bpw · INT4 KV |
-| **SparkIndex v2 (0–100)** | **75.7** | 65.0 | 56.6 |
+| **SparkIndex (0–100)** | **96.6** | 79.7 | 76.2 |
 | **RigMark Quality (12 tasks, 300 s)** | **11/12** (431.1 s) | **11/12** (**311.1 s**) | 9/12\* (308.4 s) |
 | Failed quality tasks | `statement-redact` | `statement-redact` | `node-idempotency`, `go-worker-pool`, `statement-redact` |
 | **2-hop Needles (16K / 32K / 64K / 128K)** | **24/24** (6/6 · 6/6 · 6/6 · 6/6) | **24/24** (6/6 · 6/6 · 6/6 · 6/6) | **24/24** (6/6 · 6/6 · 6/6 · 6/6) |
@@ -18,15 +18,15 @@ Backfill of the three [SparkModelBench v2](https://enntity.github.io/sparkmodelb
 
 \*KindlingAI `gr8 v1.2.0` passed all grading checks on 9 of 12 tasks and failed `node-idempotency` (acceptance), `go-worker-pool` (public tests and acceptance), and `statement-redact` genuinely. Upstream `rigmark-quality` marks `model_match=false` on all 12 tasks solely because its hardcoded Toilgate alias maps literal `glm-5.3-flash` to `nvidia/GLM-5.3-Flash-NVFP4`.
 
-## SparkIndex v2 pillar breakdown
+## SparkIndex pillar breakdown
 
-SparkIndex v2 allocates 45 points to quality, long-context recall, and distribution fidelity (`quality` 25, `fidelity` 20) and 55 points to serving performance (`c4` 20, `prefill` 15, `decode` 12, `concurrency` 8). Distribution fidelity is anchored to the median of the model's highest-tier official checkpoints (`1.5314` short / `0.6996` 32K) with a `±0.015`-nat deadband; length-capped or unsupported buckets receive 45% conservative credit (`1.8/4.0`).
+SparkIndex allocates 45 points on absolute scales to quality, long-context recall, and distribution fidelity (`quality` 25, `fidelity` 20) and 55 points normalized within each model family to serving performance (`c4` 20, `prefill` 15, `decode` 12, `concurrency` 8). Distribution fidelity is anchored to the median of the model's highest-tier official checkpoints (`1.5314` short / `0.6996` 32K) with a `±0.015`-nat deadband; length-capped or unsupported buckets receive 45% conservative credit (`1.8/4.0`).
 
 | Contender | Total | Quality (25) | Recall & Fidelity (20) | C4 (20) | Prefill (15) | Decode (12) | Concurrency (8) |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| **SparkGLM v0.3.7** | **75.7** | **23.3** | **20.0** | **11.1** | **10.8** | **7.6** | 2.9 |
-| MiaAI-Lab `1104` (TF 1.3.0) | 65.0 | **23.3** | **20.0** | 9.3 | 2.1 | 6.9 | **3.3** |
-| KindlingAI `gr8 v1.2.0` | 56.6 | 20.0 | 17.8 | 6.0 | 2.8 | 7.1 | 3.0 |
+| **SparkGLM v0.3.7** | **96.6** | **23.3** | **20.0** | **19.1** | **15.0** | **12.0** | 7.2 |
+| MiaAI-Lab `1104` (TF 1.3.0) | 79.7 | **23.3** | **20.0** | 13.6 | 3.9 | 10.9 | **8.0** |
+| KindlingAI `gr8 v1.2.0` | 76.2 | 20.0 | 17.8 | 12.7 | 7.2 | 11.2 | 7.3 |
 
 ## Observations
 
