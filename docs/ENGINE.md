@@ -9,7 +9,34 @@ refuses any other tree.
 
 `spark` is Atlas-Inf `main` (merged through `cb4dcf9a7`) plus Enntity's open
 Atlas-Inf pull requests and DGX Spark optimizations. The pinned snapshot for
-**0.3.7** is `4d9cccfbb` (tree `b9b77d92`): the 0.3.6 engine plus the Phases 1–4
+**0.4.0** is `bb9e2b823` (tree `0f1025d0`): the 0.3.7 engine plus opt-in
+**DSpine2** (`γ=16`) drafter support and GB10 TP-2 optimizations.
+
+- **Opt-in DSpine2 (`--drafter dspine2` / `SPARKGLM_DRAFTER=dspine2`):** full
+  `raw_read`/bridge/serial-table support across single-sequence, rank-split TP
+  (`mlp,head,topk`), and batched propose paths, with 16-row GLM long-context
+  verify (`MAX_DFLASH_VERIFY_ROWS=16`, up to 4×16=64 owner-batched rows) and
+  calibrated `dspine2` confidence prior and C1 step-cost table (`beta=1.25`,
+  `tau=0.38`, TP-2 `dead_row_ms=2.2`). The default Apache-2.0
+  `incoai/GLM-5.3-Flash-DFlash2` (`γ=8`) path is unchanged.
+- **GB10 drafter & verify kernels:** single-call `w4a16_gemv_tc8_wide_parts`
+  for `M=33..64`, NVFP4 bridge weight twins (`ATLAS_DSPINE_BRIDGE_NVFP4`,
+  zeroed in Strict mode), vectorized bridge kernels with 64-bit direct packed
+  indexing (avoiding a CUDA 13.0.1 `sm_121a` `ptxas` `ULEA` codegen bug), and
+  canonical `slot_idx` sorting in `owner_batch` verify to eliminate
+  slot-permutation CUDA graph duplication in multi-owner verify.
+
+0.4.0 is the current release to install on two Sparks (TP-2). It qualified on
+2026-12-03 with the full 7-lane SparkModelBench v2 suite (`385992b`,
+[release scorecard](../results/sparkmodelbench-v0.4.0/CARD.md)) using opt-in
+DSpine2 (decode `71.89 / 40.06 / 110.41 tok/s`, concurrency C1–C8
+`52.54 / 66.49 / 81.15 / 82.45 tok/s`, staggered C4 `42.96 s`, cold prefill
+`3,012–3,266 tok/s`, 11/12 RigMark Quality in `383.5 s`, 24/24 2-hop needles in
+`222.7 s`, and identical distribution fidelity `1.53137` / `0.69964` NLL), plus
+exact `T=0` parity vs `disable_mtp=true` and 4/4 C4 batch invariance on both
+DSpine2 and default DFlash2.
+
+**0.3.7** pinned `4d9cccfbb` (tree `b9b77d92`): the 0.3.6 engine plus the Phases 1–4
 audit optimizations.
 
 - **Prefill (2K–1M):** 2-pass bit-exact radix indexer top-k (2.96× faster at

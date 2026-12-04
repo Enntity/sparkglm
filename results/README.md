@@ -1,5 +1,6 @@
 # Results
 
+- [SparkModelBench v0.4.0 scorecard (opt-in DSpine2), 2026-12-03](sparkmodelbench-v0.4.0/CARD.md): full 7-lane TP2 SparkModelBench v2 (`385992b`) scorecard for `v0.4.0` (`Enntity/atlas` `spark` @ `bb9e2b823`) with `--drafter dspine2`: decode `71.89 / 40.06 / 110.41 tok/s` (+17.8% structured, +2.6–5.4% code over v0.3.7), concurrency C1–C8 `52.54 / 66.49 / 81.15 / 82.45 tok/s`, staggered C4 `42.96 s`, 11/12 RigMark Quality (`383.5 s` vs `431.1 s`), 24/24 2-hop needles (`222.7 s`), and identical distribution fidelity (`1.53137` short / `0.69964` 32K NLL).
 - [SparkModelBench v2 quality, recall & fidelity backfill, 2026-12-02](2026-12-02-sparkmodelbench-v2/RESULT.md): 12-task RigMark Quality (`11/12` SparkGLM & Mia `1104` vs `9/12` `gr8`), 24-query 2-hop needles (`24/24` all three), short + 32K prompt-logprob fidelity, and SparkIndex v2 (`75.7` / `65.0` / `56.6`).
 - [TP2 head-to-head: SparkGLM v0.3.7 vs KindlingAI gr8 v1.2.0 and MiaAI-Lab 1104 (TensorFold 1.3.0), 2026-12-01](2026-12-01-tp2-competitors/RESULT.md): matched five-lane SparkModelBench (`144d125`) comparison on the same idle pair of DGX Sparks.
 - [SparkModelBench v0.3.7 scorecard, 2026-12-01](sparkmodelbench-v0.3.7/CARD.md): release qualification scorecard for `v0.3.7` (`Enntity/atlas` `spark` @ `4d9cccfbb`) on two DGX Sparks.

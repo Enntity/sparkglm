@@ -162,7 +162,7 @@ class CheckpointOverride(unittest.TestCase):
                                                    'mkdir -p "$1/atlas-overlay" && touch "$1/atlas-overlay/sparkglm-verified.json"\n')
             (root/'.env').write_text(env_text)
             models = root/'models'
-            for name in (repo.replace('/', '--'), 'incoai--GLM-5.3-Flash-DFlash2'):
+            for name in (repo.replace('/', '--'), 'incoai--GLM-5.3-Flash-DFlash2', '0xSero--GLM-5.3-Flash-DSpine'):
                 (models/name).mkdir(parents=True)
                 (models/name/'config.json').write_text('{}')
             # Each host's port inventory, keyed by its ssh destination; 'peer' answers the rest.

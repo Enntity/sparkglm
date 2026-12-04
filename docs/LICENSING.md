@@ -77,7 +77,13 @@ publishers:
   Apache-2.0 at the pinned revision `6cc6c481`. The publisher relicensed it on
   2026-11-10; revisions before that, including the `7d74cdd8` that SparkGLM
   0.3.2 and earlier pinned, were published under CC BY-NC-ND 4.0
-  (non-commercial). All shipped profiles use this drafter.
+  (non-commercial). All shipped profiles default to this drafter.
+- [`0xSero/GLM-5.3-Flash-DSpine`](https://huggingface.co/0xSero/GLM-5.3-Flash-DSpine)
+  (opt-in via `--drafter dspine2` / `SPARKGLM_DRAFTER=dspine2`, pinned at
+  `2c0a63b9`): its model card currently declares `cc-by-nc-nd-4.0`, citing
+  `incoai/GLM-5.3-Flash-DFlash2`'s earlier license from before incoai's
+  2026-11-10 relicense to Apache-2.0. SparkGLM does not download or enable it
+  unless you opt in; check the model card before enabling it for your use.
 
 Read each model card before use, and before redistributing anything derived
 from it. The overlay `convert.sh` writes for the NVFP4 checkpoint is a local

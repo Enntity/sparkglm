@@ -11,9 +11,10 @@
 #   ./start.sh status       container state and health
 #   ./start.sh logs [worker [HOST]]
 #   ./start.sh build | download | convert    run one preparation step
-#   ./start.sh --model sage-s2.1-flash [--mode strict] [command]
+#   ./start.sh --model sage-s2.1-flash [--mode strict] [--drafter dspine2] [command]
 #                           Sage S2.1 Flash instead of GLM-5.3-Flash (SPARKGLM_MODEL in .env);
-#                           --mode strict (MODE in .env) instead of the Spark default
+#                           --mode strict (MODE in .env) instead of the Spark default;
+#                           --drafter dspine2 (SPARKGLM_DRAFTER in .env) for opt-in DSpine2
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 if [[ ${1:-} == --version ]]; then exec python3 install/serve.py --version; fi
@@ -28,9 +29,9 @@ esac
 MODEL_ROOT=${MODEL_ROOT:-$HOME/models/sparkglm}
 PROFILE=${PROFILE:-$tp_profile}
 MODE=${MODE:-spark}
-while [[ ${1:-} == --mode || ${1:-} == --model ]]; do
+while [[ ${1:-} == --mode || ${1:-} == --model || ${1:-} == --drafter ]]; do
   [[ $# -ge 2 ]] || { echo "$1 needs a value" >&2; exit 2; }
-  case $1 in --mode) MODE=$2 ;; --model) SPARKGLM_MODEL=$2 ;; esac
+  case $1 in --mode) MODE=$2 ;; --model) SPARKGLM_MODEL=$2 ;; --drafter) SPARKGLM_DRAFTER=$2 ;; esac
   shift 2
 done
 [[ $MODE == spark || $MODE == strict ]] || { echo "--mode must be spark or strict" >&2; exit 2; }
@@ -49,7 +50,11 @@ if [[ -n ${CHECKPOINT_REPO:-} || -n ${CHECKPOINT_REVISION:-} ]]; then
     { echo 'set both CHECKPOINT_REPO (owner/name) and CHECKPOINT_REVISION (a 40-hex commit) in .env, or neither' >&2; exit 2; }
   CHECKPOINT=$CHECKPOINT_REPO@$CHECKPOINT_REVISION
 fi
-DRAFTER=incoai/GLM-5.3-Flash-DFlash2@6cc6c481eee930a5139619ed919f78726371adbc
+case ${SPARKGLM_DRAFTER:=dflash2} in
+  dflash2) DRAFTER=incoai/GLM-5.3-Flash-DFlash2@6cc6c481eee930a5139619ed919f78726371adbc ;;
+  dspine2) DRAFTER=0xSero/GLM-5.3-Flash-DSpine@2c0a63b99802d00a2f2786adb809b5e5abb47567 ;;
+  *) echo '--drafter (SPARKGLM_DRAFTER) must be dflash2 or dspine2' >&2; exit 2 ;;
+esac
 API=http://127.0.0.1:8893
 NAME=atlas-sparkglm-rank
 
@@ -180,7 +185,7 @@ worker_logs() { on "$1" "docker logs ${*:2} \$(docker ps -aq --filter name=$NAME
 
 serve() {
   local common repo=${CHECKPOINT%@*}
-  common=(--model-root "$MODEL_ROOT" --checkpoint "${repo/\//--}" --image "$IMAGE"
+  common=(--model-root "$MODEL_ROOT" --checkpoint "${repo/\//--}" --drafter "$SPARKGLM_DRAFTER" --image "$IMAGE"
           --profile "$PROFILE" --mode "$MODE"
           --tool-guard "${TOOL_GUARD:-on}" --tool-guard-max-bytes "${TOOL_GUARD_MAX_BYTES:-1048576}"
           --tool-guard-allow-hosts "${TOOL_GUARD_ALLOW_HOSTS:-}" --tool-guard-deny-hosts "${TOOL_GUARD_DENY_HOSTS:-}"
