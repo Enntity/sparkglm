@@ -188,15 +188,18 @@ class CheckpointOverride(unittest.TestCase):
                 # its own tests in tests/test_clock_cap.py.
                 'systemctl': '#!/bin/sh\nexit 0\n',
                 'ssh': '#!/bin/bash\nhost=$3; shift 3\nif [[ "$*" == "bash -s" ]]; then cat >/dev/null; '
-                       'cat "$INVENTORY/$host" 2>/dev/null || cat "$INVENTORY/peer"; else bash -c "$*"; fi\n',
+                       'cat "$INVENTORY/$host" 2>/dev/null || cat "$INVENTORY/peer"; '
+                       # Like ssh, it reads all of stdin even when the command does not.
+                       'else bash -c "$*"; status=$?; cat >/dev/null; exit $status; fi\n',
                 'docker': '#!/bin/bash\nprintf "%s\\n" "$*" >> "$DOCKER_CALLS"\n',
                 # Every socket address answers but those .env lists in UNREACHABLE.
                 'ping': '#!/bin/bash\n[[ " ${UNREACHABLE:-} " != *" ${*: -1} "* ]]\n',
-                # Never this machine's routing table: only those .env lists in ROUTED exist, and adds succeed.
+                # Never this machine's routing table: only those .env lists in ROUTED exist, and adds
+                # succeed but those to an address .env lists in UNADDABLE.
                 'sudo': '#!/bin/bash\n[[ $1 == -n ]] && shift\nexec "$@"\n',
                 'ip': '#!/bin/bash\nif [[ "$*" == "-4 route show "* ]]; then '
                       '[[ " ${ROUTED:-} " != *" ${4%/32} "* ]] || echo "$4 via test"; '
-                      'elif [[ $1 != route || $2 != add ]]; then exit 1; fi\n',
+                      'elif [[ $1 != route || $2 != add || " ${UNADDABLE:-} " == *" ${3%/32} "* ]]; then exit 1; fi\n',
                 'curl': '#!/bin/sh\nprintf \'%s\\n\' \"$SMOKE_RESPONSE\"\n'}
             for name, body in scripts.items():
                 path = bindir/name; path.write_text(body); path.chmod(0o755)
@@ -207,7 +210,8 @@ class CheckpointOverride(unittest.TestCase):
                        SMOKE_RESPONSE=(smoke_response if isinstance(smoke_response, str) else
                            json.dumps(smoke_response if smoke_response is not None else {
                                'choices': [{'message': {'content': '391'}, 'finish_reason': 'stop'}]})))
-            result = subprocess.run(['bash', str(root/'start.sh')], env=env, capture_output=True, text=True)
+            result = subprocess.run(['bash', str(root/'start.sh')], env=env, capture_output=True, text=True,
+                                    stdin=subprocess.DEVNULL)
             log = root/'docker.log'
             lines = log.read_text().splitlines() if log.exists() else []
             return result, [l for l in lines if l.startswith('run ')], [l for l in lines if l.startswith('convert ')]
@@ -290,6 +294,15 @@ class CheckpointOverride(unittest.TestCase):
                                       'nvidia/GLM-5.3-Flash-FP4-Local', inventories=ring)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn('added ', result.stdout)
+
+    def test_a_route_a_worker_cannot_add_stops_before_any_rank_starts(self):
+        ring = dict(zip(('here', 'b', 'c', 'd'), RING))
+        result, calls, _ = self.run_start('WORKER="d b c"\nUNADDABLE=10.100.197.1\n',
+                                          'nvidia/GLM-5.3-Flash-FP4-Local', inventories=ring)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        # A worker's failure comes back through ssh.
+        self.assertIn('could not add the route to 10.100.197.1 on c', result.stderr)
+        self.assertEqual(calls, [])
 
     def test_unreachable_socket_address_stops_before_any_rank_starts(self):
         ring = dict(zip(('here', 'b', 'c', 'd'), RING))
