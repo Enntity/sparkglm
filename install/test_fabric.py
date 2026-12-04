@@ -188,7 +188,9 @@ class CheckpointOverride(unittest.TestCase):
                 # its own tests in tests/test_clock_cap.py.
                 'systemctl': '#!/bin/sh\nexit 0\n',
                 'ssh': '#!/bin/bash\nhost=$3; shift 3\nif [[ "$*" == "bash -s" ]]; then cat >/dev/null; '
-                       'cat "$INVENTORY/$host" 2>/dev/null || cat "$INVENTORY/peer"; else bash -c "$*"; fi\n',
+                       'cat "$INVENTORY/$host" 2>/dev/null || cat "$INVENTORY/peer"; '
+                       # Like ssh, it reads all of stdin even when the command does not.
+                       'else bash -c "$*"; cat >/dev/null; fi\n',
                 'docker': '#!/bin/bash\nprintf "%s\\n" "$*" >> "$DOCKER_CALLS"\n',
                 # Every socket address answers but those .env lists in UNREACHABLE.
                 'ping': '#!/bin/bash\n[[ " ${UNREACHABLE:-} " != *" ${*: -1} "* ]]\n',
@@ -207,7 +209,8 @@ class CheckpointOverride(unittest.TestCase):
                        SMOKE_RESPONSE=(smoke_response if isinstance(smoke_response, str) else
                            json.dumps(smoke_response if smoke_response is not None else {
                                'choices': [{'message': {'content': '391'}, 'finish_reason': 'stop'}]})))
-            result = subprocess.run(['bash', str(root/'start.sh')], env=env, capture_output=True, text=True)
+            result = subprocess.run(['bash', str(root/'start.sh')], env=env, capture_output=True, text=True,
+                                    stdin=subprocess.DEVNULL)
             log = root/'docker.log'
             lines = log.read_text().splitlines() if log.exists() else []
             return result, [l for l in lines if l.startswith('run ')], [l for l in lines if l.startswith('convert ')]

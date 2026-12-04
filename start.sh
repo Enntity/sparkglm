@@ -113,11 +113,12 @@ host_name() { if (($1)); then echo "${workers[$1 - 1]}"; else echo here; fi; }
 # (sudo; FABRIC_ROUTES=0 to skip) and never replaces one: another stack on the
 # same Sparks may route these addresses its own way, and the ping below checks
 # whatever route is there. Forwarding stays yours to allow (see the docs).
+# Each host's command reads /dev/null: ssh would read the rest of the route list.
 add_routes() {  # each host's port inventory, this host first
   local rank host dst via dev src
   python3 fabric.py routes "$@" | while read -r rank host dst via dev src; do
     run_at "$host" "ip -4 route show $dst/32 | grep -q . || {
-      sudo -n ip route add $dst/32 via $via dev $dev src $src && echo '  added $dst/32 via $via dev $dev src $src on $(host_name "$host")'; }" ||
+      sudo -n ip route add $dst/32 via $via dev $dev src $src && echo '  added $dst/32 via $via dev $dev src $src on $(host_name "$host")'; }" </dev/null ||
       { echo "could not add the route to $dst on $(host_name "$host") (needs passwordless sudo for ip; or set FABRIC_ROUTES=0 and add it by hand)" >&2; return 2; }
   done
 }
