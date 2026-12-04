@@ -60,6 +60,25 @@ class Models(unittest.TestCase):
         self.assertIn('CHECKPOINT_REPO', result.stderr)
         self.assertEqual((calls, converts), ([], []))
 
+    def test_drafter_defaults_to_dflash2_and_accepts_dspine2_opt_in(self):
+        result, calls, converts = self.start('WORKER=w\n', GLM)
+        self.assert_serves(result, calls, converts, GLM)
+        for call in calls:
+            self.assertIn('SPARKGLM_DRAFTER=dflash2', call)
+            self.assertRegex(call, r'DRAFTER_PATH=\S*/models/incoai--GLM-5\.3-Flash-DFlash2 ')
+        for env, args in [('WORKER=w\n', ('--drafter', 'dspine2')),
+                          ('WORKER=w\nSPARKGLM_DRAFTER=dspine2\n', ())]:
+            with self.subTest(env=env, args=args):
+                result, calls, converts = self.start(env, GLM, *args)
+                self.assert_serves(result, calls, converts, GLM)
+                for call in calls:
+                    self.assertIn('SPARKGLM_DRAFTER=dspine2', call)
+                    self.assertRegex(call, r'DRAFTER_PATH=\S*/models/0xSero--GLM-5\.3-Flash-DSpine ')
+        result, calls, converts = self.start('WORKER=w\n', GLM, '--drafter', 'dspine')
+        self.assertEqual(result.returncode, 2)
+        self.assertIn('dflash2 or dspine2', result.stderr)
+        self.assertEqual((calls, converts), ([], []))
+
 
 if __name__ == '__main__':
     unittest.main()

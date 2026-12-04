@@ -231,6 +231,59 @@ class ServingModes(unittest.TestCase):
             self.assertEqual(env['ATLAS_GLM_SERVING_MODE'], mode)
             self.assertEqual(env['ATLAS_RDMA_TOPOLOGY'], 'chain')
 
+    def test_dspine2_drafter_is_opt_in_and_configures_spark_mode_only(self):
+        # Default stays Apache-2.0 DFlash2 at gamma=8 with no DSpine2 overrides.
+        args, env = self.launch("spark")
+        self.assertEqual(env["SPARKGLM_DRAFTER"], "dflash2")
+        self.assertIn("--dflash-gamma=8", args)
+        for flag in ("ATLAS_DSPINE_BETA", "ATLAS_DFLASH_CONF_PRIOR",
+                     "ATLAS_DFLASH_CONF_TAU", "ATLAS_DSPINE_BRIDGE_NVFP4",
+                     "ATLAS_GLM_PAIR_DEAD_ROW_MS", "ATLAS_GLM_VERIFY_GRAPH_MAX_GRAPHS"):
+            self.assertNotIn(flag, env)
+
+        # Opt-in dspine2 raises gamma to 16 and applies its calibrated TP2 Spark flags.
+        self.env["SPARKGLM_DRAFTER"] = "dspine2"
+        args, env = self.launch("spark")
+        self.assertEqual(env["SPARKGLM_DRAFTER"], "dspine2")
+        self.assertIn("--dflash-gamma=16", args)
+        self.assertNotIn("--dflash-gamma=8", args)
+        self.assertEqual(env["ATLAS_DSPINE_BETA"], "1.25")
+        self.assertEqual(env["ATLAS_DFLASH_CONF_PRIOR"], "dspine2")
+        self.assertEqual(env["ATLAS_DFLASH_CONF_TAU"], "0.38")
+        self.assertEqual(env["ATLAS_DSPINE_BRIDGE_NVFP4"], "1")
+        self.assertEqual(env["ATLAS_GLM_VERIFY_GRAPH_MAX_GRAPHS"], "1600")
+        self.assertEqual(env["ATLAS_GLM_PAIR_DEAD_ROW_MS"], "2.2")
+
+        # Strict mode zeroes NVFP4 bridge conversion and leaves gamma untouched.
+        args, env = self.launch("strict")
+        self.assertIn("--dflash-gamma=8", args)
+        self.assertEqual(env["ATLAS_DSPINE_BRIDGE_NVFP4"], "0")
+        self.assertNotIn("ATLAS_DSPINE_BETA", env)
+
+        # TP4 does not apply TP2's pair dead-row pricing.
+        self.profile = json.loads((HERE / "profiles/4x1m-tp4.json").read_text())
+        self.env.update(FABRIC_HCA="", FABRIC_RIGHT_HCA="roce1")
+        args, env = self.launch("spark")
+        self.assertIn("--dflash-gamma=16", args)
+        self.assertNotIn("ATLAS_GLM_PAIR_DEAD_ROW_MS", env)
+
+        # Invalid drafter values are refused.
+        for bad in ("", "dflash", "DSpine2", "../dspine2"):
+            self.env["SPARKGLM_DRAFTER"] = bad
+            with self.subTest(drafter=bad), self.assertRaises(ValueError):
+                self.launch("spark")
+
+    def test_dspine2_config_detection(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "config.json").write_text(json.dumps({"architectures": ["DFlash2DraftModel"]}))
+            self.assertFalse(serve.is_dspine2_config(root))
+            (root / "config.json").write_text(json.dumps({"architectures": ["DSpine2DraftModel"]}))
+            self.assertTrue(serve.is_dspine2_config(root))
+            (root / "config.json").write_text(json.dumps({"dspine_config": {"transfer_rank": 1024}}))
+            self.assertTrue(serve.is_dspine2_config(root))
+
 
 if __name__ == "__main__":
     unittest.main()
