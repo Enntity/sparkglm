@@ -88,26 +88,29 @@ prefix blocks from being rewritten during another request's prefill. See the
 
 ## SparkModelBench · v0.3.7 head-to-head on two Sparks
 
-Measured consecutively on the same idle pair of NVIDIA DGX Sparks (TP=2, dual-rail ConnectX-7 RoCE v2) on December 1, 2026 with [SparkModelBench](https://github.com/Enntity/sparkmodelbench) (`144d125`, RigMark protocol 1.3.0, RigMark Quality with [alexellis/rigmark-quality#8](https://github.com/alexellis/rigmark-quality/pull/8), shared trial salt `glm53-tp2-h2h-20261201`, low reasoning effort). Alex Ellis and OpenFaaS Ltd publish RigMark and RigMark Quality under the MIT license; Enntity adds the staggered four-request field guide. [SparkModelBench](https://github.com/Enntity/sparkmodelbench) · [RigMark](https://github.com/alexellis/rigmark) · [RigMark Quality](https://github.com/alexellis/rigmark-quality)
+Measured consecutively on the same idle pair of NVIDIA DGX Sparks (TP=2, dual-rail ConnectX-7 RoCE v2) on December 1–2, 2026 with [SparkModelBench v2](https://enntity.github.io/sparkmodelbench/) (serving lanes at `144d125` with shared trial salt `glm53-tp2-h2h-20261201`; 12-task quality, 2-hop needles, and prompt-logprob fidelity backfilled at `0272c09` / pinned at `385992b`, RigMark protocol 1.3.0, RigMark Quality with [alexellis/rigmark-quality#8](https://github.com/alexellis/rigmark-quality/pull/8), low reasoning effort). Alex Ellis and OpenFaaS Ltd publish RigMark and RigMark Quality under the MIT license; Enntity adds staggered C4, 2-hop long-context needles, and prompt-logprob distribution fidelity. [Public Leaderboard](https://enntity.github.io/sparkmodelbench/) · [SparkModelBench](https://github.com/Enntity/sparkmodelbench) · [RigMark](https://github.com/alexellis/rigmark) · [RigMark Quality](https://github.com/alexellis/rigmark-quality)
 
 ![SparkGLM v0.3.7 head-to-head on 2 × DGX Spark](results/2026-12-01-tp2-competitors/headliner.png)
 
 This compares full published stacks on identical hardware: SparkGLM serves NVIDIA's QAD-calibrated `FP4-Local` with FP8 KV (`1M` context), KindlingAI `gr8 v1.2.0` (`TUNE=speed`) serves `exlr8 bit349` (~3.49 bpw) with `int4` KV (`262,144` context), and MiaAI-Lab `1104` (TensorFold 1.3.0 + 16 patches) serves 4-bpw EXL3 with FP8 KV (`1M` context).
 
-| Metric (medians, `n=5` decode / `n=3` prefill & concurrency / `n=1` quality) | **SparkGLM v0.3.7** | KindlingAI `gr8 v1.2.0` | MiaAI-Lab `1104` (TF 1.3.0) |
+| Metric (medians, `n=5` decode / `n=3` prefill & concurrency / `n=1` quality) | **SparkGLM v0.3.7** | MiaAI-Lab `1104` (TF 1.3.0) | KindlingAI `gr8 v1.2.0` |
 |---|---:|---:|---:|
-| **Decode · code / prose / structured (tok/s)** | **68.2 / 39.6 / 93.7** | 63.8 / 36.6 / 88.2 | 62.0 / 34.5 / 89.7 |
+| **SparkIndex (0–100, 45% quality & fidelity / 55% serving)** | **96.6** | 79.7 | 76.2 |
+| **RigMark Quality · 12 tasks (300 s budget)** | **11/12** (431.1 s) | **11/12** (**311.1 s**) | 9/12\* (308.4 s) |
+| **2-hop Needles · 16K–128K (24 queries)** | **24/24** (**223.8 s**) | **24/24** (331.9 s) | **24/24** (290.9 s) |
+| **Distribution fidelity · short / 32K NLL (Δ vs ref)** | **1.5314 / 0.6996** (`0.000` / `0.000`) | **1.5240 / 0.6962** (`-0.007` / `-0.003`) | 1.5188 / *capped* (`-0.013` / —) |
+| **Decode · code / prose / structured (tok/s)** | **68.2 / 39.6 / 93.7** | 62.0 / 34.5 / 89.7 | 63.8 / 36.6 / 88.2 |
 | Decode completion gates | 15/15 | 15/15 | 15/15 |
-| **Cold prefill · 8K / 32K / 64K / 128K (tok/s)** | **3,017 / 3,251 / 3,256 / 3,195** | 1,738 / 1,746 / 1,706 / 1,619 | 1,333 / 1,394 / 1,398 / 1,384 |
-| **Cold prefill · 256K (tok/s · TTFT)** | **3,023** (86.7 s) | *exceeds 262K cap* | 1,361 (192.6 s) |
-| **Warm replay TTFT · 8K / 32K / 64K / 128K / 256K (s)** | **0.15 / 0.16 / 0.17 / 0.18 / 0.20** | 4.71 / 4.96 / 5.26 / 5.86 / — | 6.14 / 23.51 / 46.93 / 94.88 / 192.39 |
-| **Staggered C4 · 4×16K cold arrivals (median wall, s)** | **43.21** (4/4 streams) | 76.59\* (3/4 visible) | 80.03 (4/4 streams) |
-| **Short-code concurrency · C1 / C2 / C4 / C8 (agg tok/s)** | **51.9** / 66.1 / 81.1 / 80.9 | 50.1 / 64.0 / 81.9 / 82.2 | 50.3 / **68.0** / **90.2** / **89.5** |
-| **RigMark Quality · task checks passed** | **4/4** (103.8 s) | **4/4**\* (117.2 s) | **4/4** (**96.9 s**) |
+| **Cold prefill · 8K / 32K / 64K / 128K (tok/s)** | **3,017 / 3,251 / 3,256 / 3,195** | 1,333 / 1,394 / 1,398 / 1,384 | 1,738 / 1,746 / 1,706 / 1,619 |
+| **Cold prefill · 256K (tok/s · TTFT)** | **3,023** (86.7 s) | 1,361 (192.6 s) | *exceeds 262K cap* |
+| **Warm replay TTFT · 8K / 32K / 64K / 128K / 256K (s)** | **0.15 / 0.16 / 0.17 / 0.18 / 0.20** | 6.14 / 23.51 / 46.93 / 94.88 / 192.39 | 4.71 / 4.96 / 5.26 / 5.86 / — |
+| **Staggered C4 · 4×16K cold arrivals (median wall, s)** | **43.21** (4/4 streams) | 80.03 (4/4 streams) | 76.59\* (3/4 visible) |
+| **Short-code concurrency · C1 / C2 / C4 / C8 (agg tok/s)** | **51.9** / 66.1 / 81.1 / 80.9 | 50.3 / **68.0** / **90.2** / **89.5** | 50.1 / 64.0 / 81.9 / 82.2 |
 
-\*KindlingAI `gr8` ran with `ALLOW_THINKING_OFF=1` for C4; Stream 2 still emitted 400 reasoning tokens and 0 visible content tokens on all 3 measured C4 rounds, and its 4/4 quality task checks were flagged `model_match=false` by `rigmark-quality`'s hardcoded Toilgate alias for `glm-5.3-flash`. Mia `1104`'s launcher needed a dual-rail GID fix (`NCCL_IB_ADDR_FAMILY=AF_INET` + `NCCL_IB_ROCE_VERSION_NUM=2` + `TF_ROCE_HCA`) to keep both ConnectX-7 rails active when one host's PCIe twins used asymmetric GID indices; see [conditions and scope notes](results/2026-12-01-tp2-competitors/RESULT.md#conditions-and-scope-notes).
+\*KindlingAI `gr8` passed grading checks on 9/12 RigMark Quality tasks (failing `node-idempotency`, `go-worker-pool`, and `statement-redact`; upstream `rigmark-quality` marks `model_match=false` on all 12 due to its hardcoded Toilgate alias for `glm-5.3-flash`), rejects prompt-logprob requests past 1,024 tokens (leaving 32K fidelity unverified), and in staggered C4 (`ALLOW_THINKING_OFF=1`) emitted 400 reasoning tokens and 0 visible content tokens on Stream 2 across all 3 measured rounds. SparkGLM and Mia `1104` both failed only `statement-redact`. Mia `1104`'s launcher needed a dual-rail GID fix (`NCCL_IB_ADDR_FAMILY=AF_INET` + `NCCL_IB_ROCE_VERSION_NUM=2` + `TF_ROCE_HCA`) to keep both ConnectX-7 rails active when one host's PCIe twins used asymmetric GID indices; see [v2 quality & fidelity report](results/2026-12-02-sparkmodelbench-v2/RESULT.md) and [serving conditions and scope notes](results/2026-12-01-tp2-competitors/RESULT.md#conditions-and-scope-notes).
 
-[Full comparative report, four-panel chart and per-contender scorecards](results/2026-12-01-tp2-competitors/RESULT.md) · [v0.3.7 release scorecard](results/sparkmodelbench-v0.3.7/CARD.md) · [v0.3.6 scorecard and 512K/1M prefill sweep](results/sparkmodelbench-v0.3.6/CARD.md)
+[SparkModelBench v2 quality, needles & fidelity report](results/2026-12-02-sparkmodelbench-v2/RESULT.md) · [Serving head-to-head report, charts and scorecards](results/2026-12-01-tp2-competitors/RESULT.md) · [v0.3.7 release scorecard](results/sparkmodelbench-v0.3.7/CARD.md) · [v0.3.6 scorecard and 512K/1M prefill sweep](results/sparkmodelbench-v0.3.6/CARD.md)
 
 ### Prefill across context lengths
 
