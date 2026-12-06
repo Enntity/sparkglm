@@ -11,21 +11,25 @@ usage() {
 usage: start-node.sh --rank 0-3 --leader-address IP --model-root DIR --image TAG
                      [--fabric-interface IFACE] [--fabric-hca DEVICE[,DEVICE...]]
                      [--world-size 2|4 [--topology chain|ring] [--left-hca DEVICE[,...]] [--right-hca DEVICE[,...]]]
-                     [--mode spark|strict] [--strict-mtp] [--drafter dflash2|dspine2] [--profile 4x1m|4x512k|8x128k|4x1m-tp4|FILE] [--gpu-memory-utilization 0.80-0.95 (0.60- on four Sparks)]
+                     [--mode spark|strict] [--strict-mtp] [--drafter-kind dflash2|dspine2] [--profile 4x1m|4x512k|8x128k|4x1m-tp4|FILE] [--gpu-memory-utilization 0.80-0.95 (0.60- on four Sparks)]
                      [--prefix-cache-dir DIR [--prefix-cache-gb 16-100]]
-                     [--display-carveout] [--kv-shard] [--no-fabric-siblings] [--checkpoint NAME]
+                     [--display-carveout] [--kv-shard] [--no-fabric-siblings] [--checkpoint DIR] [--drafter DIR]
                      [--tool-guard on|off|stream] [--tool-guard-allow-hosts HOST,...]
                      [--tool-guard-deny-hosts HOST,...] [--tool-guard-max-bytes BYTES]
                      [--thinking-off low|reference]
-                     [--cuda-cache DIR] [--name NAME]
+                     [--cuda-cache DIR] [--name NAME] [--api-port PORT --serve-py FILE]
 
   --leader-address   rank 0's IPv4 address on the direct Spark-to-Spark fabric
-  --model-root       directory holding the checkpoint and
-                     incoai--GLM-5.3-Flash-DFlash2
+  --model-root       directory holding the checkpoint and the drafter: a plain
+                     model directory, or a Hugging Face hub cache
   --checkpoint       the checkpoint's directory under --model-root (default:
                      the pinned nvidia--GLM-5.3-Flash-FP4-Local, served as
-                     published); nvidia--GLM-5.3-Flash-NVFP4 is served through
-                     the atlas-overlay convert.sh writes beside it
+                     published), or a cache snapshot such as
+                     models--OWNER--NAME/snapshots/COMMIT; the NVFP4 release
+                     (nvidia--GLM-5.3-Flash-NVFP4 or its snapshot) is served
+                     through the atlas-overlay convert.sh writes beside it
+  --drafter          the drafter's directory under --model-root, in the same
+                     forms (default: incoai--GLM-5.3-Flash-DFlash2)
   --image            the image tag, install/build.sh --tag
   --fabric-interface the fabric's network interface on THIS node (default: the
                      interface of the first --fabric-hca; otherwise required)
@@ -42,7 +46,7 @@ usage: start-node.sh --rank 0-3 --leader-address IP --model-root DIR --image TAG
   --right-hca        with --world-size 4: devices to rank + 1 (modulo 4 for ring)
   --mode             spark (default) or strict; same on every rank
   --strict-mtp       native MTP in strict mode; requires a profile with one to four active slots
-  --drafter          dflash2 (default, incoai/GLM-5.3-Flash-DFlash2) or dspine2
+  --drafter-kind     dflash2 (default, incoai/GLM-5.3-Flash-DFlash2) or dspine2
                      (opt-in, 0xSero/GLM-5.3-Flash-DSpine); same on every rank
   --profile          a profile shipped in the image (TP2 default 4x512k, TP4 4x1m-tp4) or a JSON
                      file of your own; use the same one on every rank
@@ -67,6 +71,10 @@ usage: start-node.sh --rank 0-3 --leader-address IP --model-root DIR --image TAG
                      as the reference server does (reference); default: low in
                      spark mode, reference in strict mode
   --cuda-cache       persistent CUDA JIT cache (default: ~/.cache/atlas-cuda)
+  --api-port         rank 0 only: serve the API on 127.0.0.1:PORT instead of
+                     8893 (a supervisor such as Irori picks it per start)
+  --serve-py         with --api-port: bind-mount this serve.py over the image's;
+                     its release.json must match the image's (no rebuild)
 EOF
   exit 2
 }
@@ -79,7 +87,9 @@ profile_given=0
 strict_mtp=0
 guard=on guard_allow="" guard_deny="" guard_max=1048576
 thinking_off=""
+api_port="" serve_py=""
 checkpoint_name=nvidia--GLM-5.3-Flash-FP4-Local
+drafter_name=incoai--GLM-5.3-Flash-DFlash2
 drafter_kind=dflash2
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -95,7 +105,8 @@ while [[ $# -gt 0 ]]; do
     --image) image=$2; shift 2 ;;
     --cuda-cache) cache=$2; shift 2 ;;
     --checkpoint) checkpoint_name=$2; shift 2 ;;
-    --drafter) drafter_kind=$2; shift 2 ;;
+    --drafter) drafter_name=$2; shift 2 ;;
+    --drafter-kind) drafter_kind=$2; shift 2 ;;
     --name) name=$2; shift 2 ;;
     --profile) profile=$2; profile_given=1; shift 2 ;;
     --mode) mode=$2; mode_given=1; shift 2 ;;
@@ -111,6 +122,8 @@ while [[ $# -gt 0 ]]; do
     --tool-guard-deny-hosts) guard_deny=$2; shift 2 ;;
     --tool-guard-max-bytes) guard_max=$2; shift 2 ;;
     --thinking-off) thinking_off=$2; shift 2 ;;
+    --api-port) api_port=$2; shift 2 ;;
+    --serve-py) serve_py=$2; shift 2 ;;
     *) usage ;;
   esac
 done
@@ -118,7 +131,20 @@ done
   [[ -n $leader && -n $model_root && -n $image ]] || usage
 if [[ $mode_given == 0 ]]; then mode=spark; fi
 [[ $mode == spark || $mode == strict ]] || { echo "--mode must be spark or strict" >&2; exit 2; }
-[[ $drafter_kind == dflash2 || $drafter_kind == dspine2 ]] || { echo "--drafter must be dflash2 or dspine2" >&2; exit 2; }
+serve_args=()
+if [[ -n $api_port || -n $serve_py ]]; then
+  [[ -n $api_port && -n $serve_py && $rank == 0 ]] ||
+    { echo "--api-port and --serve-py go together, on rank 0 only" >&2; exit 2; }
+  [[ $api_port =~ ^[0-9]{1,5}$ ]] && ((api_port >= 1024 && api_port <= 65535)) ||
+    { echo "--api-port must be a TCP port from 1024 to 65535" >&2; exit 2; }
+  serve_py=$(realpath "$serve_py")
+  [[ -f $serve_py && -f ${serve_py%/*}/release.json ]] || { echo "--serve-py needs serve.py with release.json beside it" >&2; exit 2; }
+  # The mounted serve.py must come from the checkout that built this image.
+  docker run --rm --network none --entrypoint cat "$image" /opt/atlas/release.json | cmp -s - "${serve_py%/*}/release.json" ||
+    { echo "--serve-py: ${serve_py%/*}/release.json differs from the image's; check out the matching version" >&2; exit 2; }
+  serve_args=(--mount "type=bind,src=$serve_py,dst=/opt/atlas/serve.py,readonly" -e SPARKGLM_API_PORT="$api_port")
+fi
+[[ $drafter_kind == dflash2 || $drafter_kind == dspine2 ]] || { echo "--drafter-kind must be dflash2 or dspine2" >&2; exit 2; }
 [[ $strict_mtp == 0 || $mode == strict ]] || { echo "--strict-mtp requires --mode strict" >&2; exit 2; }
 [[ $guard == on || $guard == off || $guard == stream ]] || { echo "--tool-guard must be on, off or stream" >&2; exit 2; }
 [[ $guard_max =~ ^[1-9][0-9]{0,7}$ && $guard_max -le 67108864 ]] || { echo "invalid --tool-guard-max-bytes" >&2; exit 2; }
@@ -179,21 +205,27 @@ else
   [[ $iface =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$ && -e $sysfs/${hca%%,*}/device/net/$iface ]] ||
     { echo "--fabric-interface must belong to the first --fabric-hca device" >&2; exit 2; }
 fi
-[[ $checkpoint_name =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$ ]] ||
-  { echo "--checkpoint must be one directory name under --model-root" >&2; exit 2; }
+dir_name='[a-zA-Z0-9_][a-zA-Z0-9_.-]*'
+for arg in checkpoint drafter; do
+  value=${arg}_name
+  [[ ${!value} =~ ^$dir_name(/$dir_name)*$ ]] ||
+    { echo "--$arg must be a directory under --model-root" >&2; exit 2; }
+done
 model_root=$(realpath "$model_root")
 checkpoint="$model_root/$checkpoint_name"
-case "$drafter_kind" in
-  dflash2) drafter="$model_root/incoai--GLM-5.3-Flash-DFlash2" ;;
-  dspine2) drafter="$model_root/0xSero--GLM-5.3-Flash-DSpine" ;;
-esac
+drafter="$model_root/$drafter_name"
 model=$checkpoint
-model_mounts=(--mount "type=bind,src=$checkpoint,dst=$checkpoint,readonly")
+# Mount each top-level directory, so a cache snapshot's links into its
+# repository's blobs/ resolve inside the container at the same paths.
+model_mounts=(--mount "type=bind,src=$model_root/${checkpoint_name%%/*},dst=$model_root/${checkpoint_name%%/*},readonly")
+[[ ${drafter_name%%/*} == "${checkpoint_name%%/*}" ]] ||
+  model_mounts+=(--mount "type=bind,src=$model_root/${drafter_name%%/*},dst=$model_root/${drafter_name%%/*},readonly")
 required=("$checkpoint/config.json" "$drafter/config.json")
 # NVIDIA's NVFP4 release ships its MTP layer in BF16; Atlas serves it through
 # the overlay convert.sh writes. The overlay links into the original
 # checkpoint, so both are mounted at the same absolute paths.
-if [[ $checkpoint_name == nvidia--GLM-5.3-Flash-NVFP4 ]]; then
+top=${checkpoint_name%%/*}
+if [[ ${top#models--} == nvidia--GLM-5.3-Flash-NVFP4 ]]; then
   model="$model_root/atlas-overlay"
   model_mounts+=(--mount "type=bind,src=$model,dst=$model,readonly")
   required+=("$model/sparkglm-verified.json")
@@ -246,9 +278,8 @@ docker run -d --name "$name" --restart no --network host --ipc host \
   --cap-add IPC_LOCK --cap-add SYS_NICE --ulimit memlock=-1:-1 \
   --security-opt no-new-privileges=true --stop-timeout 60 \
   "${model_mounts[@]}" \
-  --mount "type=bind,src=$drafter,dst=$drafter,readonly" \
   --mount "type=bind,src=$cache,dst=/atlas-cuda-cache" ${profile_mount[@]+"${profile_mount[@]}"} ${pc_args[@]+"${pc_args[@]}"} \
-  ${carveout_args[@]+"${carveout_args[@]}"} \
+  ${carveout_args[@]+"${carveout_args[@]}"} ${serve_args[@]+"${serve_args[@]}"} \
   -e NODE_RANK="$rank" -e MASTER_ADDR="$leader" -e MASTER_PORT=29510 \
   -e FABRIC_INTERFACE="$iface" -e FABRIC_HCA="$hca" -e FABRIC_SIBLINGS="$siblings" -e SPARKGLM_KV_SHARD="$kvshard" \
   -e FABRIC_LEFT_HCA="$left_hca" -e FABRIC_RIGHT_HCA="$right_hca" -e SPARKGLM_TOPOLOGY="$topology" \

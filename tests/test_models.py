@@ -29,7 +29,7 @@ class Models(unittest.TestCase):
         self.assertEqual(converts, [])
         self.assertEqual(len(calls), 2)
         for call in calls:
-            self.assertRegex(call, rf'MODEL_PATH=\S*/models/{repo.replace("/", "--")} ')
+            self.assertRegex(call, rf'MODEL_PATH=\S*/models/models--{repo.replace("/", "--")}/snapshots/[0-9a-f]{{40}} ')
 
     def test_default_is_glm(self):
         self.assert_serves(*self.start('WORKER=w\n', GLM), GLM)
@@ -65,7 +65,7 @@ class Models(unittest.TestCase):
         self.assert_serves(result, calls, converts, GLM)
         for call in calls:
             self.assertIn('SPARKGLM_DRAFTER=dflash2', call)
-            self.assertRegex(call, r'DRAFTER_PATH=\S*/models/incoai--GLM-5\.3-Flash-DFlash2 ')
+            self.assertRegex(call, r'DRAFTER_PATH=\S*/models/models--incoai--GLM-5\.3-Flash-DFlash2/snapshots/[0-9a-f]{40} ')
         for env, args in [('WORKER=w\n', ('--drafter', 'dspine2')),
                           ('WORKER=w\nSPARKGLM_DRAFTER=dspine2\n', ())]:
             with self.subTest(env=env, args=args):
@@ -73,7 +73,7 @@ class Models(unittest.TestCase):
                 self.assert_serves(result, calls, converts, GLM)
                 for call in calls:
                     self.assertIn('SPARKGLM_DRAFTER=dspine2', call)
-                    self.assertRegex(call, r'DRAFTER_PATH=\S*/models/0xSero--GLM-5\.3-Flash-DSpine ')
+                    self.assertRegex(call, r'DRAFTER_PATH=\S*/models/models--0xSero--GLM-5\.3-Flash-DSpine/snapshots/[0-9a-f]{40} ')
         result, calls, converts = self.start('WORKER=w\n', GLM, '--drafter', 'dspine')
         self.assertEqual(result.returncode, 2)
         self.assertIn('dflash2 or dspine2', result.stderr)

@@ -253,6 +253,19 @@ def thinking_off_args(environ, profile_args, mode):
     return ['--thinking-off-budget=256'] if choice == 'low' else []
 
 
+def api_port(environ, rank):
+    """Rank 0's loopback API port: SPARKGLM_API_PORT when a supervisor (such as
+    Irori's capture proxy) picks one per start, else the fixed 8893 + rank."""
+    value = environ.get('SPARKGLM_API_PORT', '')
+    if not value:
+        return 8893 + int(rank)
+    if rank != '0':
+        raise ValueError('SPARKGLM_API_PORT applies to rank 0 only')
+    if not re.fullmatch(r'[0-9]{1,5}', value) or not 1024 <= int(value) <= 65535:
+        raise ValueError('SPARKGLM_API_PORT must be a TCP port from 1024 to 65535')
+    return int(value)
+
+
 def drafter_policy(environ, mode, world):
     """Select the speculative drafter independently of the capacity profile.
 
@@ -380,7 +393,7 @@ def launch(environ, profile):
     if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._/-]{0,127}', name):
         raise ValueError('Invalid SERVED_MODEL_NAME')
     args += [f'--rank={rank}', f'--master-addr={master}', f'--master-port={port}',
-             '--bind=127.0.0.1', f'--port={8893 + int(rank)}', f'--model-name={name}']
+             '--bind=127.0.0.1', f'--port={api_port(environ, rank)}', f'--model-name={name}']
     args += tool_guard_args(environ, args)
     args += thinking_off_args(environ, profile['server_argv'], mode)
     return display_carveout(environ, ['/usr/local/bin/spark', *args]), env

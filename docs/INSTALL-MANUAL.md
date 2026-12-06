@@ -57,6 +57,18 @@ hf download incoai/GLM-5.3-Flash-DFlash2 --revision 6cc6c481eee930a5139619ed919f
 Instead of downloading on every node, copy both directories to the other
 Sparks with `rsync -a` over the fabric.
 
+Checkpoints already in a Hugging Face cache need no second copy: pass the cache
+as `--model-root` and each snapshot to `start-node.sh` below, as `./start.sh`
+does. The launcher mounts each `models--OWNER--NAME` directory whole, so the
+snapshot's links into its `blobs/` resolve inside the container:
+
+```sh
+export MODEL_ROOT=$HOME/.cache/huggingface/hub
+# add to the start-node.sh commands below:
+#   --checkpoint models--nvidia--GLM-5.3-Flash-FP4-Local/snapshots/76348ddb2be2e35e39ecfc00e75dc07703f4f3d5
+#   --drafter models--incoai--GLM-5.3-Flash-DFlash2/snapshots/6cc6c481eee930a5139619ed919f78726371adbc
+```
+
 FP4-Local needs no on-disk overlay. Strict preserves its weight formats;
 Spark makes its selected conversions in memory when loading.
 
@@ -162,7 +174,20 @@ Pass an exact comma-separated HCA list for each connected side with
 matching peer order on each edge, including both rails of the ring's closing
 3–0 edge. Left and right must use distinct devices on a node. HCA names may
 differ between nodes; choose them from the actual wiring and RoCE addresses.
-The launcher does not configure cables, addresses or host routes.
+The launcher does not configure cables or addresses.
+
+NCCL's startup sockets connect every rank to every other, so each rank's
+`--fabric-interface` address must reach the other three's. Where each cable is
+its own subnet, that takes host routes through a neighbour to the far ranks'
+addresses. `./start.sh` (and `./start.sh fabric`) adds the ones a Spark lacks
+with `sudo -n ip route add`, through the neighbour nearest the far address's
+subnet (`python3 fabric.py routes` prints them). It never replaces a route that
+exists, so another stack on the same Sparks keeps its own; set
+`FABRIC_ROUTES=0` to add them by hand instead. Allow forwarding between the
+fabric subnets yourself: Docker sets the `FORWARD` policy to `DROP`, so add an
+accept rule to its `DOCKER-USER` chain. Before loading, the launcher pings
+every pair and stops on the first unreachable one instead of leaving the far
+ranks retrying.
 
 For example, on each ring node, after assigning its local values:
 

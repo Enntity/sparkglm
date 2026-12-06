@@ -222,7 +222,8 @@ chunks, which halve our KV pool).
 
 ## Operations
 
-- The API has no authentication and listens only on rank 0's loopback.
+- The API has no authentication and listens only on rank 0's loopback, unless
+  `API_BIND` exposes it through a forwarder (see `.env.example`).
 - GB10 memory is shared with the host. Running other large workloads on
   either Spark while serving can hang the host.
 - Spark uses DFlash2, which is Apache-2.0 from the revision 0.3.3 pins;

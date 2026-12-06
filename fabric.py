@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Host-side fabric selection for start.sh; no network or process mutations."""
+"""Host-side fabric selection for start.sh; it changes nothing itself (start.sh applies its routes)."""
 import ipaddress
 import re
 import sys
@@ -144,8 +144,49 @@ def topology(inventories):
     return [{**rank, 'leader': leader} for rank in ranks]
 
 
+def first_hop(links, ports, host, network):
+    """The neighbour of host on the shortest cable path to a Spark with a port on network."""
+    seen, queue = {host}, []
+    for n in sorted(links.get(host, ())):
+        seen.add(n)
+        queue.append((n, n))
+    while queue:
+        node, first = queue.pop(0)
+        if any(p[2].network == network for p in ports[node]):
+            return first
+        for n in sorted(links.get(node, ())):
+            if n not in seen:
+                seen.add(n)
+                queue.append((n, first))
+    raise ValueError(f'no Spark has a port on {network}')
+
+
+def routes(inventories):
+    """Host routes for NCCL's startup sockets: (rank, host, address, via, interface, source) for each
+    far rank's socket address, through the neighbour nearest a port on its subnet, over the last rail
+    of the link to it. Each is needed only where the host has no route to the address yet."""
+    ports = [inventory(text) for text in inventories]
+    links = edges(ports)
+    sockets = {}
+    for rank in topology(inventories):
+        host = rank['host']
+        sockets[rank['rank']] = (host, next(p[2] for p in ports[host] if p[1] == rank['interface']))
+    found = []
+    for rank, (host, source) in sorted(sockets.items()):
+        for other, (_, address) in sorted(sockets.items()):
+            if other == rank or any(p[2].network == address.network for p in ports[host]):
+                continue
+            here, there = links[host][first_hop(links, ports, host, address.network)][-1]
+            found.append((rank, host, str(address.ip), str(there[2].ip), here[1], str(source.ip)))
+    return found
+
+
 def main():
     try:
+        if sys.argv[1:2] == ['routes']:
+            for line in routes(sys.argv[2:]):
+                print(*line)
+            return 0
         if sys.argv[1:2] == ['topology']:
             for rank in topology(sys.argv[2:]):
                 print(rank['rank'], rank['host'], rank['topology'], rank['interface'], rank['leader'],
