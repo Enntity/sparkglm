@@ -5,7 +5,7 @@
 
 # SparkGLM
 
-**SparkGLM 0.3.7** · [Release notes](https://github.com/Enntity/sparkglm/releases/tag/v0.3.7) · [Versioning](docs/VERSIONING.md). Run `./start.sh --version`
+**SparkGLM 0.4.0** · [Release notes](https://github.com/Enntity/sparkglm/releases/tag/v0.4.0) · [Versioning](docs/VERSIONING.md). Run `./start.sh --version`
 for this checkout, or `./start.sh status` for the version and image IDs on both ranks.
 
 GLM-5.3-Flash on two or four NVIDIA DGX Sparks, served by the
@@ -15,16 +15,27 @@ API. TP4 supports a switchless chain or an explicitly configured ring.
 The supplied profiles allow up to four concurrent requests with a per-request
 limit of the model's full 1M context; a TP2 profile also offers eight slots at 128K.
 
-[0.3.7](https://github.com/Enntity/sparkglm/releases/tag/v0.3.7) ships the
-Phases 1–4 engine optimizations on `Enntity/atlas` `spark` (`4d9cccfbb`): cold
-prefill up 5–12% across 8K–256K (`3,256–3,278 tok/s` at 64K), single-stream
-decode up 5–8%, cold start cut from 54 s to 40 s, KV pool up 27%, and 64-row
-decode invariance through C8. Qualified on a two-Spark pair on December 1, 2026
-([head-to-head report](results/2026-12-01-tp2-competitors/RESULT.md),
-[release scorecard](results/sparkmodelbench-v0.3.7/CARD.md)); TP4 profiles and
+[0.4.0](https://github.com/Enntity/sparkglm/releases/tag/v0.4.0) adds opt-in
+**DSpine2** (`γ=16`) speculative decoding (`--drafter dspine2` or
+`SPARKGLM_DRAFTER=dspine2`, backed by `0xSero/GLM-5.3-Flash-DSpine`) on
+`Enntity/atlas` `spark` (`bb9e2b823`), while keeping the Apache-2.0
+`incoai/GLM-5.3-Flash-DFlash2` (`γ=8`) drafter as the default. On two DGX
+Sparks (SparkModelBench v2 `385992b`, December 3, 2026,
+[release scorecard](results/sparkmodelbench-v0.4.0/CARD.md)), opt-in DSpine2
+raises structured decode +17.8% (`110.4` vs `93.7 tok/s`), code decode +2.6–5.4%
+(`71.9` vs `68.2–70.0 tok/s`), C8 aggregate concurrency +1.9% (`82.5` vs `80.9 tok/s`),
+and cuts 12-task RigMark Quality wall time 11.0% (`383.5 s` vs `431.1 s`, same
+`11/12` score), with identical distribution fidelity (`1.53137` short / `0.69964`
+32K NLL) and `24/24` 2-hop needles. The tradeoff is ~0.7 GB more resident
+drafter memory (~250K fewer KV tokens in the shared pool) and `0xSero`'s model
+card licensing terms ([docs/LICENSING.md](docs/LICENSING.md#models)).
+[0.3.7](https://github.com/Enntity/sparkglm/releases/tag/v0.3.7) introduced the
+Phases 1–4 engine optimizations on `Enntity/atlas` `spark` (`4d9cccfbb`,
+[head-to-head report](results/2026-12-01-tp2-competitors/RESULT.md),
+[v0.3.7 scorecard](results/sparkmodelbench-v0.3.7/CARD.md)); TP4 profiles and
 paths are updated and unit-tested, with live four-Spark qualification pending
 four-Spark hardware. Spark, the default mode, uses calibrated FP4 conversions
-and DFlash2; Strict preserves the checkpoint's weight formats.
+and DFlash2 (or opt-in DSpine2); Strict preserves the checkpoint's weight formats.
 
 ```sh
 git clone https://github.com/Enntity/sparkglm.git
@@ -86,6 +97,44 @@ and two-cycle disk-restore checks passed. All release profiles protect matched
 prefix blocks from being rewritten during another request's prefill. See the
 [manual launcher instructions](docs/INSTALL-MANUAL.md#four-spark-chain-or-ring).
 
+## Opt-in DSpine2 drafter
+
+SparkGLM defaults to the Apache-2.0 [`incoai/GLM-5.3-Flash-DFlash2`](https://huggingface.co/incoai/GLM-5.3-Flash-DFlash2)
+drafter (`γ=8`). In Spark mode you can opt into [`0xSero/GLM-5.3-Flash-DSpine`](https://huggingface.co/0xSero/GLM-5.3-Flash-DSpine)
+(`γ=16`, pinned at `2c0a63b9`):
+
+```sh
+./start.sh --drafter dspine2           # or set SPARKGLM_DRAFTER=dspine2 in .env
+```
+
+`install/start-node.sh` accepts `--drafter dspine2` on every rank, and managed
+containers (including LLooM) set `SPARKGLM_DRAFTER=dspine2` alongside
+`DRAFTER_PATH`. SparkGLM automatically downloads the pinned DSpine2 weights,
+raises `--dflash-gamma=16`, and applies its calibrated confidence prior and
+TP2 live-width pricing (`beta=1.25`, `tau=0.38`, `dead_row_ms=2.2`).
+
+Measured December 3, 2026 on the same idle two-Spark pair (TP=2, profile `4x1m`,
+`util=0.91`, display carveout, 48 GiB NVMe prefix cache) with SparkModelBench v2
+(`385992b`, low reasoning effort; [full scorecard](results/sparkmodelbench-v0.4.0/CARD.md)):
+
+| Metric (medians, `n=5` decode / `n=3` concurrency & prefill / `n=1` quality) | **v0.4.0 · DSpine2** (`--drafter dspine2`) | v0.3.7 · DFlash2 (H2H / release card) |
+|---|---:|---:|
+| **Decode · code (tok/s)** | **71.89** (`5/5`) | 68.22 / 70.04 (`5/5`) |
+| **Decode · prose (tok/s)** | **40.06** (`5/5`) | 39.57 / 40.23 (`5/5`) |
+| **Decode · structured (tok/s)** | **110.41** (`5/5`) | 93.72 / 93.34 (`5/5`) |
+| **Concurrency · C1 / C2 / C4 / C8 (agg tok/s)** | **52.54 / 66.49 / 81.15 / 82.45** | 51.88 / 66.12 / 81.11 / 80.91 |
+| **Staggered C4 · 4×16K cold arrivals (wall, s)** | **42.96** (4/4 streams, gap 2.90 s) | 43.21 / 42.77 (4/4 streams) |
+| **Cold prefill · 8K / 32K / 64K / 128K / 256K (tok/s)** | **3,012 / 3,257 / 3,266 / 3,202 / 3,035** | 3,017 / 3,251 / 3,256 / 3,195 / 3,023 |
+| **RigMark Quality · 12 tasks (300 s budget)** | **11/12** (**383.5 s**) | **11/12** (431.1 s) |
+| **2-hop Needles · 16K–128K (24 queries)** | **24/24** (**222.7 s**) | **24/24** (223.8 s) |
+| **Distribution fidelity · short / 32K NLL** | **1.53137 / 0.69964** (0 non-finite) | **1.5314 / 0.6996** (0 non-finite) |
+
+Tradeoffs: DSpine2 uses ~0.7 GB more resident memory per Spark than DFlash2
+(~250K fewer resident KV tokens in the shared pool), and its Hugging Face model
+card currently lists `cc-by-nc-nd-4.0` (referencing incoai's earlier DFlash2
+license before incoai's 2026-11-10 relicense to Apache-2.0). Review
+[docs/LICENSING.md](docs/LICENSING.md#models) before enabling it.
+
 ## SparkModelBench · v0.3.7 head-to-head on two Sparks
 
 Measured consecutively on the same idle pair of NVIDIA DGX Sparks (TP=2, dual-rail ConnectX-7 RoCE v2) on December 1–2, 2026 with [SparkModelBench v2](https://enntity.github.io/sparkmodelbench/) (serving lanes at `144d125` with shared trial salt `glm53-tp2-h2h-20261201`; 12-task quality, 2-hop needles, and prompt-logprob fidelity backfilled at `0272c09` / pinned at `385992b`, RigMark protocol 1.3.0, RigMark Quality with [alexellis/rigmark-quality#8](https://github.com/alexellis/rigmark-quality/pull/8), low reasoning effort). Alex Ellis and OpenFaaS Ltd publish RigMark and RigMark Quality under the MIT license; Enntity adds staggered C4, 2-hop long-context needles, and prompt-logprob distribution fidelity. [Public Leaderboard](https://enntity.github.io/sparkmodelbench/) · [SparkModelBench](https://github.com/Enntity/sparkmodelbench) · [RigMark](https://github.com/alexellis/rigmark) · [RigMark Quality](https://github.com/alexellis/rigmark-quality)
@@ -110,7 +159,7 @@ This compares full published stacks on identical hardware: SparkGLM serves NVIDI
 
 \*KindlingAI `gr8` passed grading checks on 9/12 RigMark Quality tasks (failing `node-idempotency`, `go-worker-pool`, and `statement-redact`; upstream `rigmark-quality` marks `model_match=false` on all 12 due to its hardcoded Toilgate alias for `glm-5.3-flash`), rejects prompt-logprob requests past 1,024 tokens (leaving 32K fidelity unverified), and in staggered C4 (`ALLOW_THINKING_OFF=1`) emitted 400 reasoning tokens and 0 visible content tokens on Stream 2 across all 3 measured rounds. SparkGLM and Mia `1104` both failed only `statement-redact`. Mia `1104`'s launcher needed a dual-rail GID fix (`NCCL_IB_ADDR_FAMILY=AF_INET` + `NCCL_IB_ROCE_VERSION_NUM=2` + `TF_ROCE_HCA`) to keep both ConnectX-7 rails active when one host's PCIe twins used asymmetric GID indices; see [v2 quality & fidelity report](results/2026-12-02-sparkmodelbench-v2/RESULT.md) and [serving conditions and scope notes](results/2026-12-01-tp2-competitors/RESULT.md#conditions-and-scope-notes).
 
-[SparkModelBench v2 quality, needles & fidelity report](results/2026-12-02-sparkmodelbench-v2/RESULT.md) · [Serving head-to-head report, charts and scorecards](results/2026-12-01-tp2-competitors/RESULT.md) · [v0.3.7 release scorecard](results/sparkmodelbench-v0.3.7/CARD.md) · [v0.3.6 scorecard and 512K/1M prefill sweep](results/sparkmodelbench-v0.3.6/CARD.md)
+[v0.4.0 DSpine2 scorecard](results/sparkmodelbench-v0.4.0/CARD.md) · [SparkModelBench v2 quality, needles & fidelity report](results/2026-12-02-sparkmodelbench-v2/RESULT.md) · [Serving head-to-head report, charts and scorecards](results/2026-12-01-tp2-competitors/RESULT.md) · [v0.3.7 release scorecard](results/sparkmodelbench-v0.3.7/CARD.md) · [v0.3.6 scorecard and 512K/1M prefill sweep](results/sparkmodelbench-v0.3.6/CARD.md)
 
 ### Prefill across context lengths
 
@@ -540,8 +589,8 @@ settings, plus SparkGLM’s staggered C4 scenario.
 
 Atlas is built from the public [Enntity fork](https://github.com/Enntity/atlas)
 on branch `spark`, currently pinned at commit
-`4d9cccfbb34dab22d45f0fd8e59543e2fdcefe9f` (tree
-`b9b77d926e2380ab4e8dd0550a29f3c4cbbdebed`) for SparkGLM 0.3.7. The exact
+`bb9e2b823e9bee777d072d8888349fa7ee3f7fd9` (tree
+`0f1025d0bca38c64c2c108d227e6eabea4e8105a`) for SparkGLM 0.4.0. The exact
 commit, tree, and kernel target (`glm-5.3-flash`) are pinned in
 [`install/atlas-source.json`](install/atlas-source.json); `install/build.sh`
 refuses any other tree.
@@ -601,6 +650,8 @@ decode prompts.
 AGPL-3.0-only ([LICENSE](LICENSE)); third-party components keep their own
 licenses ([NOTICE](NOTICE), [docs/LICENSING.md](docs/LICENSING.md)). The model
 weights are not distributed here. FP4-Local is under the NVIDIA Open Model
-Agreement. The DFlash2 drafter is Apache-2.0 at the pinned revision (its publisher
-relicensed it on 2026-11-10; earlier revisions were CC BY-NC-ND 4.0). Check
-both checkpoints' terms before downloading.
+Agreement. The default DFlash2 drafter is Apache-2.0 at the pinned revision
+(its publisher relicensed it on 2026-11-10; earlier revisions were CC BY-NC-ND 4.0).
+The opt-in DSpine2 drafter (`0xSero/GLM-5.3-Flash-DSpine`) currently declares
+CC BY-NC-ND 4.0 on its model card and is only downloaded when you opt in. Check
+each checkpoint's terms before downloading.

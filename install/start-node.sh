@@ -11,7 +11,7 @@ usage() {
 usage: start-node.sh --rank 0-3 --leader-address IP --model-root DIR --image TAG
                      [--fabric-interface IFACE] [--fabric-hca DEVICE[,DEVICE...]]
                      [--world-size 2|4 [--topology chain|ring] [--left-hca DEVICE[,...]] [--right-hca DEVICE[,...]]]
-                     [--mode spark|strict] [--strict-mtp] [--profile 4x1m|4x512k|8x128k|4x1m-tp4|FILE] [--gpu-memory-utilization 0.80-0.95 (0.60- on four Sparks)]
+                     [--mode spark|strict] [--strict-mtp] [--drafter-kind dflash2|dspine2] [--profile 4x1m|4x512k|8x128k|4x1m-tp4|FILE] [--gpu-memory-utilization 0.80-0.95 (0.60- on four Sparks)]
                      [--prefix-cache-dir DIR [--prefix-cache-gb 16-100]]
                      [--display-carveout] [--kv-shard] [--no-fabric-siblings] [--checkpoint DIR] [--drafter DIR]
                      [--tool-guard on|off|stream] [--tool-guard-allow-hosts HOST,...]
@@ -46,6 +46,8 @@ usage: start-node.sh --rank 0-3 --leader-address IP --model-root DIR --image TAG
   --right-hca        with --world-size 4: devices to rank + 1 (modulo 4 for ring)
   --mode             spark (default) or strict; same on every rank
   --strict-mtp       native MTP in strict mode; requires a profile with one to four active slots
+  --drafter-kind     dflash2 (default, incoai/GLM-5.3-Flash-DFlash2) or dspine2
+                     (opt-in, 0xSero/GLM-5.3-Flash-DSpine); same on every rank
   --profile          a profile shipped in the image (TP2 default 4x512k, TP4 4x1m-tp4) or a JSON
                      file of your own; use the same one on every rank
   --gpu-memory-utilization  share of unified memory for the engine (default:
@@ -88,6 +90,7 @@ thinking_off=""
 api_port="" serve_py=""
 checkpoint_name=nvidia--GLM-5.3-Flash-FP4-Local
 drafter_name=incoai--GLM-5.3-Flash-DFlash2
+drafter_kind=dflash2
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --rank) rank=$2; shift 2 ;;
@@ -103,6 +106,7 @@ while [[ $# -gt 0 ]]; do
     --cuda-cache) cache=$2; shift 2 ;;
     --checkpoint) checkpoint_name=$2; shift 2 ;;
     --drafter) drafter_name=$2; shift 2 ;;
+    --drafter-kind) drafter_kind=$2; shift 2 ;;
     --name) name=$2; shift 2 ;;
     --profile) profile=$2; profile_given=1; shift 2 ;;
     --mode) mode=$2; mode_given=1; shift 2 ;;
@@ -140,6 +144,7 @@ if [[ -n $api_port || -n $serve_py ]]; then
     { echo "--serve-py: ${serve_py%/*}/release.json differs from the image's; check out the matching version" >&2; exit 2; }
   serve_args=(--mount "type=bind,src=$serve_py,dst=/opt/atlas/serve.py,readonly" -e SPARKGLM_API_PORT="$api_port")
 fi
+[[ $drafter_kind == dflash2 || $drafter_kind == dspine2 ]] || { echo "--drafter-kind must be dflash2 or dspine2" >&2; exit 2; }
 [[ $strict_mtp == 0 || $mode == strict ]] || { echo "--strict-mtp requires --mode strict" >&2; exit 2; }
 [[ $guard == on || $guard == off || $guard == stream ]] || { echo "--tool-guard must be on, off or stream" >&2; exit 2; }
 [[ $guard_max =~ ^[1-9][0-9]{0,7}$ && $guard_max -le 67108864 ]] || { echo "invalid --tool-guard-max-bytes" >&2; exit 2; }
@@ -278,7 +283,7 @@ docker run -d --name "$name" --restart no --network host --ipc host \
   -e NODE_RANK="$rank" -e MASTER_ADDR="$leader" -e MASTER_PORT=29510 \
   -e FABRIC_INTERFACE="$iface" -e FABRIC_HCA="$hca" -e FABRIC_SIBLINGS="$siblings" -e SPARKGLM_KV_SHARD="$kvshard" \
   -e FABRIC_LEFT_HCA="$left_hca" -e FABRIC_RIGHT_HCA="$right_hca" -e SPARKGLM_TOPOLOGY="$topology" \
-  -e MODEL_PATH="$model" -e DRAFTER_PATH="$drafter" \
+  -e MODEL_PATH="$model" -e DRAFTER_PATH="$drafter" -e SPARKGLM_DRAFTER="$drafter_kind" \
   -e SPARKGLM_STRICT_MTP="$strict_mtp" \
   -e SPARKGLM_TOOL_GUARD="$guard" -e SPARKGLM_TOOL_GUARD_MAX_BYTES="$guard_max" \
   -e SPARKGLM_TOOL_GUARD_ALLOW_HOSTS="$guard_allow" -e SPARKGLM_TOOL_GUARD_DENY_HOSTS="$guard_deny" \

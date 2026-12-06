@@ -209,6 +209,7 @@ def serving_mode(environ, profile, world):
             'ATLAS_DFLASH_NVFP4_HEAD', 'ATLAS_DFLASH_MXFP8',
             'ATLAS_DFLASH_MXFP8_HEAD', 'ATLAS_DFLASH_DROP_BF16',
             'ATLAS_DFLASH_CTX_NVFP4', 'ATLAS_DFLASH_CONV_TWIN',
+            'ATLAS_DSPINE_BRIDGE_NVFP4',
             'ATLAS_GLM_DRAFT_TP', 'ATLAS_GLM_DRAFT_TP_BATCH',
             'ATLAS_GLM_DRAFT_TP_CTX', 'ATLAS_GLM_DRAFT_TP_TOPK',
         ):
@@ -265,9 +266,35 @@ def api_port(environ, rank):
     return int(value)
 
 
+def drafter_policy(environ, mode, world):
+    """Select the speculative drafter independently of the capacity profile.
+
+    dflash2 (default) keeps the profile's Apache-2.0 incoai DFlash2 settings
+    unchanged. dspine2 (opt-in) configures 0xSero/GLM-5.3-Flash-DSpine at
+    gamma=16 with its calibrated confidence prior, threshold and bridge
+    settings in Spark mode.
+    """
+    kind = environ.get('SPARKGLM_DRAFTER', 'dflash2')
+    if kind not in ('dflash2', 'dspine2'):
+        raise ValueError('SPARKGLM_DRAFTER must be dflash2 or dspine2')
+    if kind == 'dflash2' or mode != 'spark':
+        return kind, None, {}
+    flags = {
+        'ATLAS_DSPINE_BETA': '1.25',
+        'ATLAS_DFLASH_CONF_PRIOR': 'dspine2',
+        'ATLAS_DFLASH_CONF_TAU': '0.38',
+        'ATLAS_DSPINE_BRIDGE_NVFP4': '1',
+        'ATLAS_GLM_VERIFY_GRAPH_MAX_GRAPHS': '1600',
+    }
+    if world == 2:
+        flags['ATLAS_GLM_PAIR_DEAD_ROW_MS'] = '2.2'
+    return kind, '16', flags
+
+
 def launch(environ, profile):
     world = world_size(profile)
     mode, precision = serving_mode(environ, profile, world)
+    drafter_kind, gamma_override, drafter_flags = drafter_policy(environ, mode, world)
     native_mtp = environ.get('SPARKGLM_STRICT_MTP', '0')
     if native_mtp not in ('0', '1') or (native_mtp == '1' and mode != 'strict'):
         raise ValueError('SPARKGLM_STRICT_MTP must be 0 or 1 and requires strict mode')
@@ -302,10 +329,15 @@ def launch(environ, profile):
            or key == 'ATLAS_LOOP_NO_SUPPRESS'}
     env.update(profile['environment'])
     env.update(precision)
+    env.update(drafter_flags)
+    env['SPARKGLM_DRAFTER'] = drafter_kind
     env['NCCL_SOCKET_IFNAME'] = interface
     env.update(rails)
     args = [str(arg).replace('${model}', model).replace('${drafter}', drafter)
             for arg in profile['server_argv']]
+    if gamma_override is not None:
+        args = [f'--dflash-gamma={gamma_override}' if a.startswith('--dflash-gamma=') else a
+                for a in args]
     # Large tokenizer temporary buffers are host allocations made before GPU
     # admission; serving consumes token IDs only. Always bound burst memory
     # and skip retaining unused token spellings/offsets across all profiles.
@@ -408,6 +440,12 @@ def mtp_ready(model):
     return f'model.language_model.layers.{mtp}.mlp.experts' in quantized
 
 
+def is_dspine2_config(drafter):
+    """Whether the drafter checkpoint at `drafter` is a DSpine2 model."""
+    config = json.loads((drafter/'config.json').read_text())
+    return bool(config.get('dspine_config')) or 'DSpine2DraftModel' in (config.get('architectures') or [])
+
+
 def release_info(here):
     release = json.loads((here/'release.json').read_text())
     source_path = here/'source-manifest.json'
@@ -440,11 +478,20 @@ def main():
         raise ValueError('The NVIDIA NVFP4 checkpoint needs the MTP overlay (install/convert.sh), '
                          'which has not completed conversion')
     drafter = Path(env.get('DRAFTER_PATH', '/models/drafter'))
-    if env.get('ATLAS_GLM_STRICT_NATIVE_MTP') != '1' and (not (drafter/'config.json').is_file() or not (drafter/'model.safetensors').is_file()):
-        raise ValueError('Incomplete DFlash drafter')
+    if env.get('ATLAS_GLM_STRICT_NATIVE_MTP') != '1':
+        if not (drafter/'config.json').is_file() or not (drafter/'model.safetensors').is_file():
+            raise ValueError('Incomplete DFlash drafter')
+        if env.get('SPARKGLM_MODE') == 'spark':
+            is_dspine = is_dspine2_config(drafter)
+            kind = env.get('SPARKGLM_DRAFTER', 'dflash2')
+            if kind == 'dspine2' and not is_dspine:
+                raise ValueError('SPARKGLM_DRAFTER=dspine2 requires a DSpine2 drafter checkpoint')
+            if kind == 'dflash2' and is_dspine:
+                raise ValueError('DSpine2 drafter checkpoint requires SPARKGLM_DRAFTER=dspine2')
     source = json.loads((here/'source-manifest.json').read_text())
     print(json.dumps({'event': 'atlas-recipe-start', **release_info(here), 'rank': env['NODE_RANK'], 'profile': profile.stem,
                       'mode': env.get('SPARKGLM_MODE', 'spark'),
+                      'drafter': env.get('SPARKGLM_DRAFTER', 'dflash2'),
                       'target_kda_decode': 'nvfp4-rne' if env.get('SPARKGLM_MODE', 'spark') == 'spark' else 'native',
                       'source': f"{source['repository']}@{source['commit']}"}), flush=True)
     os.execve(argv[0], argv, env)
