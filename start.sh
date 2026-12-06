@@ -225,6 +225,9 @@ download() {
     [[ $(cat "$dir/.sparkglm-revision" 2>/dev/null) == "$revision" ]] && continue
     say "download $repo @ $revision"
     hf_download "$repo" "$revision"
+    # hf 2.x links large blobs to a store outside $dir, which neither the copy nor
+    # the containers' mounts include: hard-link them in place (no extra space).
+    find "$dir/blobs" -type l -exec bash -ec 'for b; do ln -f "$(readlink -f "$b")" "$b"; done' _ {} +
     for host in "${workers[@]}"; do say "copy $repo to $host:$MODEL_ROOT"; copy_to "$host" "${dir##*/}"; done
     echo "$revision" > "$dir/.sparkglm-revision"
   done
